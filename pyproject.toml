@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "legion-sdk"
+version = "1.0.0"
+description = "A small typed OpenAI LLM wrapper for Python."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["openai>=2.0.0,<3", "pydantic>=2.11.0,<3"]
+
+[dependency-groups]
+dev = ["build>=1.2", "httpx>=0.28", "mypy>=1.15", "pytest>=8.3", "pytest-asyncio>=0.25", "pytest-socket>=0.7", "ruff>=0.11"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/legion"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src", "/tests", "/examples", "/scripts", "/specs", "/README.md",
+    "/pyproject.toml", "/uv.lock", "/.env.example", "/.gitignore",
+    "/.github/workflows/ci.yml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--disable-socket --allow-unix-socket"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = [".agents", ".codex", ".aws"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

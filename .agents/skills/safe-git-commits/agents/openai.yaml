@@ -1,0 +1,4 @@
+interface:
+  display_name: "Safe Git Commits"
+  short_description: "Create safe, atomic Git commits"
+  default_prompt: "Use $safe-git-commits to inspect my changes and create logical commits safely."

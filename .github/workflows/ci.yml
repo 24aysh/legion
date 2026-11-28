@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.python }}, ${{ matrix.dependencies }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            dependencies: locked
+          - python: "3.14"
+            dependencies: locked
+          - python: "3.10"
+            dependencies: minimum
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.10"
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Install declared runtime lower bounds
+        if: matrix.dependencies == 'minimum'
+        run: uv pip install 'openai==2.0.0' 'pydantic==2.11.0'
+      - name: Offline acceptance tests
+        run: uv run --no-sync pytest --junitxml=test-results.xml
+      - name: Strict public typing
+        run: uv run --no-sync mypy src/legion tests/typing/public_api.py
+      - name: Lint and format
+        run: |
+          uv run --no-sync ruff check src tests examples scripts
+          uv run --no-sync ruff format --check src tests examples scripts
+
+  package:
+    name: Build and verify package
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.10"
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run python -m build --installer uv
+      - name: Verify installed wheel outside checkout
+        shell: bash
+        run: |
+          verify_dir="$(mktemp -d)"
+          uv venv "$verify_dir/venv"
+          uv pip install --python "$verify_dir/venv/bin/python" dist/*.whl
+          cd "$verify_dir"
+          "$verify_dir/venv/bin/python" "$GITHUB_WORKSPACE/scripts/check_wheel.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legion-sdk-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

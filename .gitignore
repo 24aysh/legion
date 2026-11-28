@@ -1,0 +1,25 @@
+# Python and local tools
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+test-results.xml
+dist/
+build/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+.aws/
+.codex/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
