@@ -1,6 +1,6 @@
 # Legion
 
-Legion v1.0 is a typed Python wrapper for OpenAI **Chat Completions**. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v2.0 is a typed Python SDK for OpenAI **Chat Completions** and one-shot agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -13,7 +13,7 @@ cp .env.example .env
 uv run --env-file .env python examples/completion.py
 ```
 
-The example makes one billable request and prints the normalized response. `.env` is ignored by Git. Legion does not load dotenv files itself; `uv run --env-file` loads them. No credentials are required for imports or offline tests.
+The example makes one billable request and prints the normalized response. The agent example, `examples/agent.py`, also makes one billable request when run explicitly. `.env` is ignored by Git. Legion does not load dotenv files itself; `uv run --env-file` loads them. No credentials are required for imports or offline tests.
 
 ```python
 from legion import LLM, Message
@@ -36,6 +36,35 @@ async def say_hi() -> str:
     result = await llm.acomplete([Message(role="user", content="Say hi.")])
     return result.content
 ```
+
+## Single agents
+
+An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonblank persona. These values are read-only. It builds a deterministic system prompt and sends that plus one user input to the LLM. Each `run` or `arun` makes exactly one completion request. Runs do not share conversation history.
+
+```python
+from legion import Agent, LLM
+
+agent = Agent(
+    llm=LLM("gpt-4o-mini", max_tokens=80),
+    role="Research analyst",
+    goal="Explain technical subjects clearly",
+    persona="Be concise and direct",
+)
+result = agent.run("Explain vector databases in two sentences.")
+print(result.output)
+```
+
+The system message is `You are {role}.\n\nYour goal: {goal}` plus `\n\nPersona: {persona}` when a persona is supplied. The values are inserted literally. Agent input must be nonblank text and is sent unchanged as the sole user message. `AgentResult` contains `output`, the original normalized `response`, the two sent `messages`, and reported `usage`; `str(result)` is its output. Explicitly inspecting or serializing a result can reveal prompt and response content, so handle it as sensitive data.
+
+For native async I/O:
+
+```python
+async def explain(agent: Agent) -> str:
+    result = await agent.arun("Explain vector databases in two sentences.")
+    return result.output
+```
+
+Only a response with `finish_reason="stop"` is a completed agent result. `length`, `content_filter` and `other` raise `AgentError` with the normalized response in `error.response`. Empty text with `stop` is returned as empty text. The agent does not retry or call tools. Invalid agent configuration raises `AgentConfigurationError`, invalid run input raises `InvalidMessageError`, and LLM errors propagate unchanged.
 
 ## Contract
 
@@ -82,6 +111,8 @@ LLMError
   LLMConnectionError
   BadRequestError (400/404/422)
     ContextLengthExceededError
+AgentError (incomplete agent response; exposes response)
+  AgentConfigurationError
 ```
 
 Other provider API failures, including 5xx, raise `LLMError`. SDK exceptions are preserved as `__cause__`. Invalid `Message(...)` construction raises Pydantic `ValidationError`; invalid messages passed to completion raise `InvalidMessageError`.
@@ -96,25 +127,25 @@ Logger `legion` emits DEBUG records for successful calls with model, message cou
 uv sync --locked
 make test
 uv run pytest
-uv run mypy src/legion tests/typing/public_api.py
+uv run mypy src/legion tests/typing
 uv run ruff check src tests examples scripts
 uv run ruff format --check src tests examples scripts
 uv run python -m build --installer uv
 ```
 
-Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24 correspond to [the spec](specs/v1.0-llm-wrapper.md).
+Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24 correspond to [the v1.0 spec](specs/v1.0-llm-wrapper.md); B1–B19 correspond to [the v2.0 spec](specs/v2.0-single-agent.md).
 
-All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running the SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See [verification results](specs/v1.0-verification.md) for checks actually run.
+All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See the [v1.0 verification](specs/v1.0-verification.md) and [v2.0 verification](specs/v2.0-verification.md) for checks actually run.
 
 ## GitHub Actions setup
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs when pull requests are opened, reopened or updated, and on manual dispatch. Normal branch pushes without an open pull request do not trigger CI. It tests Python 3.10/3.14 with locked dependencies and runtime lower bounds on 3.10, checks typing/lint/formatting, builds wheel + source archives, verifies the installed wheel outside the checkout, and uploads `legion-sdk-distributions`. It delivers packages as workflow artifacts; registry publication is a separate release decision.
 
-1. Push the `legion/v1.0` branch to GitHub. The branch includes `uv.lock` and the workflow; no push has been performed here.
+1. Push a feature branch, such as `legion/v2.0`, to GitHub. The branch should include `uv.lock` and the workflow.
 2. In **Settings → Actions → General**, allow checkout, setup-uv and upload-artifact (subject to organization policy). Only read access to repository contents is needed. Offline CI requires no secrets.
 3. Open a pull request from a feature branch into your default branch. In **Actions → CI** or the PR's **Checks** tab, verify that all three test jobs and the package job pass. Later commits to that open PR rerun CI; ordinary pushes without a PR do not.
 4. After the first run, optionally add a branch ruleset under **Settings → Rules → Rulesets** targeting the default branch. Require the three `Tests (...)` checks and `Build and verify package` before merging; select actual names shown by GitHub. Availability depends on your plan/policy.
 5. For a manual offline run, use **Actions → CI → Run workflow** after the workflow is on the default branch. No keys or other inputs are required.
-6. Download wheel/source archives from a successful run's **Artifacts** section (14-day retention). PyPI publishing is not configured in v1.0.
+6. Download wheel/source archives from a successful run's **Artifacts** section (14-day retention). PyPI publishing is not configured.
 
 References: [uv Actions integration](https://docs.astral.sh/uv/guides/integration/github/), [manual workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow), and [repository rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository).

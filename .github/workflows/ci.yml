@@ -40,7 +40,7 @@ jobs:
       - name: Offline acceptance tests
         run: uv run --no-sync pytest --junitxml=test-results.xml
       - name: Strict public typing
-        run: uv run --no-sync mypy src/legion tests/typing/public_api.py
+        run: uv run --no-sync mypy src/legion tests/typing
       - name: Lint and format
         run: |
           uv run --no-sync ruff check src tests examples scripts
