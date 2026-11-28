@@ -1,5 +1,9 @@
 """Legion's public SDK API."""
 
+from .agent import Agent as Agent
+from .agent import AgentResult as AgentResult
+from .exceptions import AgentConfigurationError as AgentConfigurationError
+from .exceptions import AgentError as AgentError
 from .exceptions import AuthenticationError as AuthenticationError
 from .exceptions import BadRequestError as BadRequestError
 from .exceptions import ConfigurationError as ConfigurationError
