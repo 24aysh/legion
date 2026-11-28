@@ -139,7 +139,7 @@ async def test_A9_A10_A11_async_normalization(reason):
     result = await LLM("m", async_client=FakeAsyncClient(raw)).acomplete(MESSAGES)
     assert result.content == "" and result.usage.total_tokens == 0
     assert result.finish_reason == (
-        reason if reason in ("stop", "length", "content_filter") else "other"
+        reason if reason in ("stop", "length", "content_filter", "tool_calls") else "other"
     )
 
 

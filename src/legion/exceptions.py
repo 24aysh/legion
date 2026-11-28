@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from .agent import AgentResult
     from .llm.models import LLMResponse
 
 
@@ -60,3 +61,55 @@ class AgentError(LegionError):
 
 class AgentConfigurationError(AgentError):
     """Invalid agent configuration."""
+
+
+class ToolDefinitionError(LegionError):
+    """Invalid tool declaration."""
+
+
+class ToolCallError(AgentError):
+    """Unknown tool or invalid model arguments."""
+
+    tool_call_id: str
+    reason: Literal["unknown_tool", "invalid_arguments"]
+
+    def __init__(
+        self,
+        tool_call_id: str,
+        reason: Literal["unknown_tool", "invalid_arguments"],
+        *,
+        response: LLMResponse,
+    ) -> None:
+        super().__init__("Model tool call is invalid.", response=response)
+        self.tool_call_id = tool_call_id
+        self.reason = reason
+
+
+class ToolExecutionError(AgentError):
+    """A tool failed during execution or output serialization."""
+
+    tool_call_id: str
+
+    def __init__(self, tool_call_id: str, *, response: LLMResponse) -> None:
+        super().__init__("Tool execution failed.", response=response)
+        self.tool_call_id = tool_call_id
+
+
+class MaxIterationsError(AgentError):
+    """The model request budget was exhausted."""
+
+    result: AgentResult
+
+    def __init__(self, result: AgentResult) -> None:
+        super().__init__("Agent iteration limit reached.", response=result.response)
+        self.result = result
+
+
+class MaxToolCallsError(AgentError):
+    """The tool call budget was exhausted."""
+
+    result: AgentResult
+
+    def __init__(self, result: AgentResult) -> None:
+        super().__init__("Agent tool call limit reached.", response=result.response)
+        self.result = result

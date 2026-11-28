@@ -65,7 +65,7 @@ def test_B9_B12_nonfinal_sync(reason: str):
     assert caught.value.response is not None
     assert caught.value.response.raw is raw
     assert caught.value.response.content == "partial"
-    assert caught.value.response.finish_reason == (reason if reason != "tool_calls" else "other")
+    assert caught.value.response.finish_reason == reason
     assert len(client.calls) == 1
 
 

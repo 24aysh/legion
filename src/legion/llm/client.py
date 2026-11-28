@@ -10,6 +10,7 @@ from typing import Any
 import openai
 
 from legion.exceptions import ConfigurationError
+from legion.tools import Tool
 
 from ._openai import (
     RESERVED,
@@ -83,9 +84,14 @@ class LLM:
         return options
 
     def complete(
-        self, messages: Sequence[Message | dict[str, Any]], **overrides: Any
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+        **overrides: Any,
     ) -> LLMResponse:
         request = self._request(messages, overrides)
+        request.update(self._tool_request(tools))
         started = time.monotonic()
         try:
             if self._client is not None:
@@ -102,9 +108,14 @@ class LLM:
         return result
 
     async def acomplete(
-        self, messages: Sequence[Message | dict[str, Any]], **overrides: Any
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+        **overrides: Any,
     ) -> LLMResponse:
         request = self._request(messages, overrides)
+        request.update(self._tool_request(tools))
         started = time.monotonic()
         try:
             if self._async_client is not None:
@@ -119,6 +130,32 @@ class LLM:
             raise translate_error(error) from error
         self._log(result, len(request["messages"]), started)
         return result
+
+    def _tool_request(self, tools: Sequence[Tool] | None) -> dict[str, Any]:
+        if tools is None:
+            return {}
+        if isinstance(tools, (str, bytes)) or not isinstance(tools, Sequence):
+            raise ConfigurationError("Tools must be a sequence of Tool objects.")
+        if not tools:
+            return {}
+        if any(not isinstance(item, Tool) for item in tools):
+            raise ConfigurationError("Tools must be Tool objects.")
+        names = [item.name for item in tools]
+        if len(names) != len(set(names)):
+            raise ConfigurationError("Tool names must be unique.")
+        return {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": item.name,
+                        "description": item.description,
+                        "parameters": item.parameters,
+                    },
+                }
+                for item in tools
+            ]
+        }
 
     def _log(self, result: LLMResponse, count: int, started: float) -> None:
         model = result.model

@@ -19,11 +19,10 @@ from legion.exceptions import (
     RateLimitError,
 )
 
-from .models import LLMResponse, Message, Usage
+from .models import LLMResponse, Message, ToolCall, Usage
 
-RESERVED = {"api_key", "base_url", "client", "async_client", "max_retries", "messages"}
+RESERVED = {"api_key", "base_url", "client", "async_client", "max_retries", "messages", "tools"}
 UNSUPPORTED = {
-    "tools",
     "tool_choice",
     "parallel_tool_calls",
     "functions",
@@ -78,7 +77,23 @@ def encode_messages(messages: Sequence[Message | dict[str, Any]]) -> list[dict[s
     if isinstance(messages, (str, bytes)) or not isinstance(messages, Sequence) or not messages:
         raise InvalidMessageError("A nonempty sequence of text messages is required.")
     try:
-        return [Message.model_validate(message).model_dump() for message in messages]
+        validated = [Message.model_validate(message) for message in messages]
+        payload: list[dict[str, Any]] = []
+        for message in validated:
+            item: dict[str, Any] = {"role": message.role, "content": message.content}
+            if message.tool_calls is not None:
+                item["tool_calls"] = [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {"name": call.name, "arguments": call.arguments},
+                    }
+                    for call in message.tool_calls
+                ]
+            if message.tool_call_id is not None:
+                item["tool_call_id"] = message.tool_call_id
+            payload.append(item)
+        return payload
     except ValidationError:
         raise InvalidMessageError("Messages require a supported role and string content.") from None
 
@@ -95,12 +110,23 @@ def normalize(response: Any) -> LLMResponse:
                 total_tokens=reported_usage.total_tokens,
             )
         reason = choice.finish_reason
+        calls = getattr(choice.message, "tool_calls", None) or []
+        normalized_calls = []
+        for call in calls:
+            if call.type != "function":
+                raise TypeError("Unsupported tool call type")
+            normalized_calls.append(
+                ToolCall(id=call.id, name=call.function.name, arguments=call.function.arguments)
+            )
         return LLMResponse(
             content=choice.message.content if choice.message.content is not None else "",
-            finish_reason=reason if reason in ("stop", "length", "content_filter") else "other",
+            finish_reason=reason
+            if reason in ("stop", "length", "content_filter", "tool_calls")
+            else "other",
             usage=usage,
             model=response.model,
             id=response.id,
+            tool_calls=normalized_calls,
             raw=response,
         )
     except (AttributeError, IndexError, TypeError, ValidationError):

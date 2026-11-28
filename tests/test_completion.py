@@ -33,7 +33,7 @@ def test_A1_A3_sync_completion():
         ("stop", "stop"),
         ("length", "length"),
         ("content_filter", "content_filter"),
-        ("tool_calls", "other"),
+        ("tool_calls", "tool_calls"),
         ("function_call", "other"),
         (None, "other"),
         ("new_reason", "other"),
