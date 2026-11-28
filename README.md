@@ -1,0 +1,119 @@
+# Legion
+
+Legion v1.0 is a typed Python wrapper for OpenAI **Chat Completions**. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+
+## Install and run
+
+From this checkout, with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```sh
+uv sync --locked
+cp .env.example .env
+# Edit .env and set your own key.
+uv run --env-file .env python examples/completion.py
+```
+
+The example makes one billable request and prints the normalized response. `.env` is ignored by Git. Legion does not load dotenv files itself; `uv run --env-file` loads them. No credentials are required for imports or offline tests.
+
+```python
+from legion import LLM, Message
+
+llm = LLM("gpt-4o-mini", max_tokens=32, timeout=30)
+result = llm.complete([Message(role="user", content="Say hi.")])
+print(result.content)
+print(result.usage.total_tokens)
+```
+
+Set `OPENAI_API_KEY` in the environment, or pass `api_key=` explicitly. Explicit credentials take precedence; empty credentials are rejected.
+
+For native async I/O, call from an async application:
+
+```python
+from legion import LLM, Message
+
+async def say_hi() -> str:
+    llm = LLM("gpt-4o-mini", max_tokens=32, timeout=30)
+    result = await llm.acomplete([Message(role="user", content="Say hi.")])
+    return result.content
+```
+
+## Contract
+
+- Accept a nonempty sequence of `Message` objects or dictionaries with exactly `role` and `content`. Roles: `system`, `user`, `assistant`; content is strictly text, including empty strings. Validation runs before requests. Calls do not retain history.
+- Constructor settings: required `model`; optional `temperature`, `max_tokens`, `top_p`, `stop`, `seed`, `timeout`, credentials, `base_url`, and client injection. Per-call settings win; overriding with `None` removes a setting. Top-level `None` is omitted.
+- `max_tokens` maps to `max_completion_tokens`. You may use the canonical name instead; setting both is an error. Model-specific capabilities/ranges are checked by OpenAI.
+- SDK-supported extras such as `user=` pass through. Unsupported keywords fail clearly; passthrough is provider-specific. Streaming, tools, JSON mode, multimodal input and multiple choices are rejected. Transport settings cannot be overridden per call. `extra_body` extension fields are allowed, but cannot replace Legion's message/configuration controls or enable excluded capabilities.
+- `timeout` is an SDK transport timeout, not an end-to-end deadline. Omitted timeout uses the SDK default. Owned clients use `max_retries=0`; Legion adds no retries.
+- Responses contain `content`, `finish_reason`, `usage`, reported `model`/`id`, and the identical SDK response in `raw`. Reasons: `stop`, `length`, `content_filter`, `other`. Null text becomes `""`; absent usage becomes zero counts. Zeros can mean unavailable usage. Refusal may yield empty text; inspect `raw` when needed. Malformed responses raise `LLMError`.
+- `raw` is excluded from repr and normal Pydantic serialization. `result.model_dump()` / `model_dump_json()` return normalized fields only.
+
+## Clients and ownership
+
+`client=` accepts a sync OpenAI-compatible object with `chat.completions.create`; `async_client=` accepts its native async equivalent. Borrowed clients need no Legion credential, are never closed/modified, and retain their own auth, base URL and retry policy. The zero-retry promise applies only to owned clients. With one client injected, using the other path requires credentials. Explicit `timeout` still reaches an injected client's request method.
+
+Legion creates and closes a client within each non-injected call, including on failure/cancellation. This version does not pool connections across calls. Async cancellation propagates unchanged. `base_url=` configures owned clients only; other providers are not supported. The SDK's environment behavior for other transport defaults remains in effect.
+
+For offline application tests:
+
+```python
+from types import SimpleNamespace
+from legion import LLM, Message
+
+reply = SimpleNamespace(
+    id="example", model="example", usage=None,
+    choices=[SimpleNamespace(message=SimpleNamespace(content="hello"), finish_reason="stop")],
+)
+client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
+result = LLM("example", client=client).complete([Message(role="user", content="hi")])
+assert result.content == "hello"
+```
+
+## Errors and logging
+
+All public errors derive from `LegionError`:
+
+```text
+ConfigurationError
+InvalidMessageError (also ValueError)
+LLMError
+  AuthenticationError (401/403)
+  RateLimitError
+  LLMTimeoutError
+  LLMConnectionError
+  BadRequestError (400/404/422)
+    ContextLengthExceededError
+```
+
+Other provider API failures, including 5xx, raise `LLMError`. SDK exceptions are preserved as `__cause__`. Invalid `Message(...)` construction raises Pydantic `ValidationError`; invalid messages passed to completion raise `InvalidMessageError`.
+
+Logger `legion` emits DEBUG records for successful calls with model, message count, latency seconds, and usage only. Legion installs no handlers or levels. Its repr, log records and generated error messages exclude credentials, message bodies and raw provider errors. The exact original exception cause and `raw` remain opaque escape hatches: third-party data, caller logging, and tracebacks with locals are outside this guarantee. Do not log those objects as sanitized data.
+
+## Development and verification
+
+`uv.lock` records the development resolution; consumer dependency ranges live in `pyproject.toml`. Use uv for environments and dependency updates.
+
+```sh
+uv sync --locked
+uv run pytest
+uv run mypy src/legion tests/typing/public_api.py
+uv run ruff check src tests examples scripts
+uv run ruff format --check src tests examples scripts
+uv run python -m build --installer uv
+```
+
+Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24 correspond to [the spec](specs/v1.0-llm-wrapper.md).
+
+All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running the SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See [verification results](specs/v1.0-verification.md) for checks actually run.
+
+## GitHub Actions setup
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs when pull requests are opened, reopened or updated, and on manual dispatch. Normal branch pushes without an open pull request do not trigger CI. It tests Python 3.10/3.14 with locked dependencies and runtime lower bounds on 3.10, checks typing/lint/formatting, builds wheel + source archives, verifies the installed wheel outside the checkout, and uploads `legion-sdk-distributions`. It delivers packages as workflow artifacts; registry publication is a separate release decision.
+
+1. When ready, commit and push these files yourself, including `uv.lock` and the workflow. This setup does not commit or push.
+2. In **Settings → Actions → General**, allow checkout, setup-uv and upload-artifact (subject to organization policy). Only read access to repository contents is needed. Offline CI requires no secrets.
+3. Open a pull request from a feature branch into your default branch. In **Actions → CI** or the PR's **Checks** tab, verify that all three test jobs and the package job pass. Later commits to that open PR rerun CI; ordinary pushes without a PR do not.
+4. After the first run, optionally add a branch ruleset under **Settings → Rules → Rulesets** targeting the default branch. Require the three `Tests (...)` checks and `Build and verify package` before merging; select actual names shown by GitHub. Availability depends on your plan/policy.
+5. For a manual offline run, use **Actions → CI → Run workflow** after the workflow is on the default branch. No keys or other inputs are required.
+6. Download wheel/source archives from a successful run's **Artifacts** section (14-day retention). PyPI publishing is not configured in v1.0.
+
+References: [uv Actions integration](https://docs.astral.sh/uv/guides/integration/github/), [manual workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow), and [repository rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository).
