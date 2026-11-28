@@ -94,6 +94,7 @@ Logger `legion` emits DEBUG records for successful calls with model, message cou
 
 ```sh
 uv sync --locked
+make test
 uv run pytest
 uv run mypy src/legion tests/typing/public_api.py
 uv run ruff check src tests examples scripts
@@ -109,7 +110,7 @@ All automated tests are offline. There is no real-key test, live-test flag or li
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs when pull requests are opened, reopened or updated, and on manual dispatch. Normal branch pushes without an open pull request do not trigger CI. It tests Python 3.10/3.14 with locked dependencies and runtime lower bounds on 3.10, checks typing/lint/formatting, builds wheel + source archives, verifies the installed wheel outside the checkout, and uploads `legion-sdk-distributions`. It delivers packages as workflow artifacts; registry publication is a separate release decision.
 
-1. When ready, commit and push these files yourself, including `uv.lock` and the workflow. This setup does not commit or push.
+1. Push the `legion/v1.0` branch to GitHub. The branch includes `uv.lock` and the workflow; no push has been performed here.
 2. In **Settings → Actions → General**, allow checkout, setup-uv and upload-artifact (subject to organization policy). Only read access to repository contents is needed. Offline CI requires no secrets.
 3. Open a pull request from a feature branch into your default branch. In **Actions → CI** or the PR's **Checks** tab, verify that all three test jobs and the package job pass. Later commits to that open PR rerun CI; ordinary pushes without a PR do not.
 4. After the first run, optionally add a branch ruleset under **Settings → Rules → Rulesets** targeting the default branch. Require the three `Tests (...)` checks and `Build and verify package` before merging; select actual names shown by GitHub. Availability depends on your plan/policy.
