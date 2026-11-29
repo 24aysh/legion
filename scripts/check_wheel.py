@@ -2,13 +2,15 @@
 
 from importlib.metadata import version
 from importlib.resources import files
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "5.3.0"
+    assert version("legion-sdk") == "6.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -76,6 +78,21 @@ def main() -> None:
         "OptimizationExecutionError",
         "OptimizationProtocolError",
         "OptimizationLimitError",
+        "Memory",
+        "MemoryRecord",
+        "MemoryHit",
+        "MemoryWrite",
+        "MemoryPolicy",
+        "MemoryUpdateResult",
+        "EmbeddingUsage",
+        "OpenAIEmbedder",
+        "ConversationStore",
+        "InvalidMemoryError",
+        "MemoryStoreError",
+        "EmbeddingMismatchError",
+        "MemoryUpdateError",
+        "MemoryTranscriptTooLongError",
+        "RECALL_HEADER",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -175,6 +192,32 @@ def main() -> None:
         critic=critic,
     )
     assert optimizer.run("hi").output == "hello"
+    with TemporaryDirectory() as directory:
+        embedding = SimpleNamespace(
+            embeddings=SimpleNamespace(
+                create=lambda **kwargs: SimpleNamespace(
+                    data=[
+                        SimpleNamespace(index=i, embedding=[1.0, 0.0])
+                        for i, _ in enumerate(kwargs["input"])
+                    ],
+                    usage=SimpleNamespace(prompt_tokens=1),
+                )
+            )
+        )
+        memory = legion.Memory(
+            Path(directory) / "memory.db",
+            namespace="wheel",
+            embedder=legion.OpenAIEmbedder(client=embedding),
+        )
+        memory.add("Ada likes teal")
+        assert memory.search("teal")[0].record.text == "Ada likes teal"
+        memory_agent = legion.Agent(
+            llm=legion.LLM("wheel", client=client),
+            role="Assistant",
+            goal="Answer",
+            memory=legion.MemoryPolicy(memory, auto_update=False),
+        )
+        assert len(memory_agent.run("What does Ada like?").recalled) == 1
     assert legion.HierarchicalTask(description="Answer", expected_output="Text").name is None
 
     def manager_response(text: str) -> SimpleNamespace:
@@ -212,7 +255,7 @@ def main() -> None:
         workers={"worker": agent},
     )
     assert hierarchy.run("hi").output == "hello"
-    print("Installed wheel: exports, typing marker, completion, agent and orchestration passed")
+    print("Installed wheel: exports, typing, agents, orchestration and memory passed")
 
 
 if __name__ == "__main__":
