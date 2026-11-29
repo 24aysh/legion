@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from .agent import AgentResult
     from .hierarchy import HierarchicalResult
     from .llm.models import LLMResponse
+    from .memory import MemoryWrite
     from .optimizer import OptimizationPartialResult
     from .orchestration import LegionResult
     from .parallel import ParallelPartialResult
@@ -53,6 +54,18 @@ class ContextLengthExceededError(BadRequestError):
     """Provider context window exceeded."""
 
 
+class InvalidMemoryError(LegionError, ValueError):
+    """Invalid memory operation input."""
+
+
+class MemoryStoreError(LegionError):
+    """The local memory database could not complete an operation."""
+
+
+class EmbeddingMismatchError(LegionError):
+    """Stored and requested embedding spaces differ."""
+
+
 class AgentError(LegionError):
     """An agent run did not produce a complete result."""
 
@@ -77,6 +90,19 @@ class ContextBudgetExceededError(AgentError):
         super().__init__("Context budget exceeded.")
         self.input_tokens = input_tokens
         self.budget = budget
+
+
+class MemoryUpdateError(AgentError):
+    """Automatic memory updating failed after a primary answer succeeded."""
+
+    def __init__(self, primary_result: AgentResult, writes: list[MemoryWrite]) -> None:
+        super().__init__("Automatic memory update failed.")
+        self.primary_result = primary_result
+        self.writes = writes
+
+
+class MemoryTranscriptTooLongError(MemoryUpdateError):
+    """The complete readable transcript cannot fit the bounded memory pass."""
 
 
 class ToolDefinitionError(LegionError):

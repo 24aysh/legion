@@ -18,6 +18,7 @@ build/
 !.env.example
 .aws/
 .codex/
+/.legion-memory-live.db*
 
 # Editors / OS
 .idea/

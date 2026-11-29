@@ -25,6 +25,8 @@ from .exceptions import (
 )
 from .llm import LLM, LLMResponse, Message, ToolCall, Usage
 from .llm._openai import encode_messages
+from .memory import EmbeddingUsage, MemoryHit, MemoryPolicy, MemoryUpdateResult
+from .memory_runtime import arecall, aupdate_memory, recall, update_memory
 from .tools import Tool
 
 
@@ -57,6 +59,9 @@ class AgentResult(BaseModel):
     compactions: list[CompactionEvent] = Field(default_factory=list)
     input_token_counts: list[int] = Field(default_factory=list)
     request_items: list[dict[str, Any]] = Field(default_factory=list, repr=False)
+    recalled: list[MemoryHit] = Field(default_factory=list, repr=False)
+    memory_update: MemoryUpdateResult | None = Field(default=None, repr=False)
+    memory_embedding_usage: EmbeddingUsage = Field(default_factory=EmbeddingUsage)
 
     def __str__(self) -> str:
         return self.output
@@ -101,6 +106,7 @@ class Agent:
         "_max_iterations",
         "_max_tool_calls",
         "_context",
+        "_memory",
     )
 
     def __init__(
@@ -114,6 +120,7 @@ class Agent:
         max_iterations: int = 8,
         max_tool_calls: int = 32,
         context: ContextPolicy | None = None,
+        memory: MemoryPolicy | None = None,
     ) -> None:
         if not isinstance(llm, LLM):
             raise AgentConfigurationError("llm must be an LLM instance.")
@@ -144,6 +151,9 @@ class Agent:
         if context is not None and not isinstance(context, ContextPolicy):
             raise AgentConfigurationError("context must be a ContextPolicy.")
         self._context = context
+        if memory is not None and not isinstance(memory, MemoryPolicy):
+            raise AgentConfigurationError("memory must be a MemoryPolicy.")
+        self._memory = memory
         parts = [f"You are {role}.", f"Your goal: {goal}"]
         if persona is not None:
             parts.append(f"Persona: {persona}")
@@ -188,6 +198,10 @@ class Agent:
     def context(self) -> ContextPolicy | None:
         return self._context
 
+    @property
+    def memory(self) -> MemoryPolicy | None:
+        return self._memory
+
     def _prompt_digest(self) -> str:
         return hashlib.sha256(self._system_prompt.encode("utf-8")).hexdigest()
 
@@ -211,10 +225,19 @@ class Agent:
         return [run_messages[0], carrier, *run_messages[1:]]
 
     def _new_conversation(
-        self, request_items: list[dict[str, Any]], response: LLMResponse
+        self,
+        request_items: list[dict[str, Any]],
+        response: LLMResponse,
+        original_input: str | None = None,
     ) -> Conversation:
+        stored = deepcopy(request_items[1:])
+        if original_input is not None:
+            for item in reversed(stored):
+                if item.get("role") == "user":
+                    item["content"] = original_input
+                    break
         return Conversation._from_items(
-            deepcopy(request_items[1:]) + deepcopy(response.output_items),
+            stored + deepcopy(response.output_items),
             self._llm.model,
             self._prompt_digest(),
         )
@@ -402,6 +425,7 @@ class Agent:
         conversation: Conversation | None = None,
         compactions: list[CompactionEvent] | None = None,
         input_token_counts: list[int] | None = None,
+        original_input: str | None = None,
     ) -> AgentResult:
         request_items = encode_messages(snapshot)
         return AgentResult(
@@ -412,7 +436,7 @@ class Agent:
             iterations=len(steps),
             steps=steps,
             conversation=(
-                self._new_conversation(request_items, response)
+                self._new_conversation(request_items, response, original_input)
                 if conversation is not None
                 else None
             ),
@@ -433,6 +457,11 @@ class Agent:
         run_messages, request_limit, tool_limit = self._start(
             input, False, max_iterations, max_tool_calls
         )
+        recalled: list[MemoryHit] = []
+        memory_usage = EmbeddingUsage()
+        if self._memory is not None:
+            recalled, augmented, memory_usage = recall(self._memory, input)
+            run_messages[1] = Message(role="user", content=augmented)
         usage = Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         steps: list[Step] = []
         counts: list[int] = []
@@ -447,7 +476,40 @@ class Agent:
             step = Step(response=response, tool_executions=[])
             steps.append(step)
             if response.finish_reason == "stop" and not response.tool_calls:
-                return self._result(response, snapshot, usage, steps, conversation, events, counts)
+                result = self._result(
+                    response,
+                    snapshot,
+                    usage,
+                    steps,
+                    conversation,
+                    events,
+                    counts,
+                    input if recalled else None,
+                )
+                result.recalled = recalled
+                result.memory_embedding_usage = memory_usage
+                if self._memory is not None and self._memory.auto_update:
+                    result.memory_update = update_memory(
+                        result, input, conversation, self._memory, self._role, self._llm
+                    )
+                    result.memory_embedding_usage = memory_usage.plus(
+                        result.memory_update.embedding_usage
+                    )
+                if self._memory is not None:
+                    logging.getLogger("legion").debug(
+                        "Agent memory finished",
+                        extra={
+                            "recalled_count": len(result.recalled),
+                            "write_count": len(result.memory_update.writes)
+                            if result.memory_update is not None
+                            else 0,
+                            "summary_calls": result.memory_update.summary_calls
+                            if result.memory_update is not None
+                            else 0,
+                            "embedding_calls": result.memory_embedding_usage.calls,
+                        },
+                    )
+                return result
             if response.finish_reason != "tool_calls" or not response.tool_calls or not self._tools:
                 raise AgentError("Agent did not produce a complete response.", response=response)
             partial = self._result(
@@ -496,6 +558,11 @@ class Agent:
         run_messages, request_limit, tool_limit = self._start(
             input, True, max_iterations, max_tool_calls
         )
+        recalled: list[MemoryHit] = []
+        memory_usage = EmbeddingUsage()
+        if self._memory is not None:
+            recalled, augmented, memory_usage = await arecall(self._memory, input)
+            run_messages[1] = Message(role="user", content=augmented)
         usage = Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         steps: list[Step] = []
         counts: list[int] = []
@@ -510,7 +577,40 @@ class Agent:
             step = Step(response=response, tool_executions=[])
             steps.append(step)
             if response.finish_reason == "stop" and not response.tool_calls:
-                return self._result(response, snapshot, usage, steps, conversation, events, counts)
+                result = self._result(
+                    response,
+                    snapshot,
+                    usage,
+                    steps,
+                    conversation,
+                    events,
+                    counts,
+                    input if recalled else None,
+                )
+                result.recalled = recalled
+                result.memory_embedding_usage = memory_usage
+                if self._memory is not None and self._memory.auto_update:
+                    result.memory_update = await aupdate_memory(
+                        result, input, conversation, self._memory, self._role, self._llm
+                    )
+                    result.memory_embedding_usage = memory_usage.plus(
+                        result.memory_update.embedding_usage
+                    )
+                if self._memory is not None:
+                    logging.getLogger("legion").debug(
+                        "Agent memory finished",
+                        extra={
+                            "recalled_count": len(result.recalled),
+                            "write_count": len(result.memory_update.writes)
+                            if result.memory_update is not None
+                            else 0,
+                            "summary_calls": result.memory_update.summary_calls
+                            if result.memory_update is not None
+                            else 0,
+                            "embedding_calls": result.memory_embedding_usage.calls,
+                        },
+                    )
+                return result
             if response.finish_reason != "tool_calls" or not response.tool_calls or not self._tools:
                 raise AgentError("Agent did not produce a complete response.", response=response)
             partial = self._result(

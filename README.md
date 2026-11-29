@@ -1,6 +1,6 @@
 # Legion
 
-Legion v5.3 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential, hierarchical, parallel, or evaluator–optimizer multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v6.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, and sequential, hierarchical, parallel, or evaluator–optimizer multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -111,6 +111,52 @@ The input conversation is never changed; you may keep it to branch later. A cont
 With `ContextPolicy`, Legion calls `responses.input_tokens.count` before each model request. When the count reaches the configured threshold, it calls `responses.compact` on completed history and recounts. Set `max_context_tokens` to your model's actual window and reserve space for output and reasoning. These extra API calls add latency. `AgentResult.input_token_counts` and `.compactions` report what happened; `.request_items` is the final request's exact Responses input. `iterations` and `usage` still describe generation calls only. `Agent.compact(conversation)` and `acompact` allow explicit compaction. If the request still exceeds the budget, Legion raises `ContextBudgetExceededError` without trimming user input or tool output. The compacted history is opaque and may not preserve every old detail.
 
 Run `uv run python examples/context_chat.py` for an offline scripted two-turn example that shows a compaction event. For real requests, configure `.env` and use `examples/context_live.py` for ordinary continuation or `examples/context_compaction_live.py` to log conversation snapshots before and after native compaction. For example: `uv run --env-file .env python examples/context_compaction_live.py`. Set `LEGION_CONTEXT_TOKENS` and `LEGION_OUTPUT_RESERVE` to values appropriate for the selected model. There are no live OpenAI tests in CI.
+
+## Persistent memory
+
+Memory is opt-in and separate from `Conversation`. A `Memory` stores explicit text facts in a namespaced SQLite file and indexes them with OpenAI embeddings. Set `search_mode="cosine"` (default) or `"hybrid"` to combine cosine and SQLite FTS5 BM25 ranking. Hybrid mode requires SQLite with FTS5 enabled. Search scans the namespace's vectors in Python, so v6.0 targets small local stores (roughly 10,000 records per namespace). Namespaces separate SDK queries; they are not an access-control system.
+
+```python
+from legion import Agent, LLM, Memory, MemoryPolicy, OpenAIEmbedder
+
+memory = Memory(
+    "legion-memory.db",
+    namespace="user-123",
+    embedder=OpenAIEmbedder(),
+    search_mode="hybrid",
+)
+agent = Agent(
+    llm=LLM("gpt-6-luna"),
+    role="Assistant",
+    goal="Answer clearly",
+    memory=MemoryPolicy(memory),
+)
+result = agent.run("My preferred editor is Neovim.")
+print(result.output)
+print([write.status for write in result.memory_update.writes] if result.memory_update else [])
+```
+
+With `MemoryPolicy`, Legion recalls relevant records before the primary run. After a successful answer it creates a separate memory agent, which reads the available conversation transcript and uses its private `remember` tool to save durable facts. The memory agent uses the primary `LLM` by default; set `memory_llm=` to use another OpenAI-backed `LLM`. For a long readable transcript, Legion splits it into bounded chunks and makes additional Responses calls to summarize each chunk before extraction. These calls, embeddings, and exact input-token counts add cost and latency. The memory agent may decide that no fact is worth saving. Its judgment and its instruction to avoid secrets are not deterministic filters.
+
+`Memory.remember(text)` checks cosine similarity before writing. Exact normalized duplicates are skipped. For a high-similarity but different fact it returns `status="similar"` with candidate records; the caller or memory agent must choose `resolution="skip"`, `"replace"` with a candidate ID, or `"keep_both"`. Similarity alone cannot tell whether two facts conflict. An unresolved candidate makes the automatic update raise `MemoryUpdateError` with the completed primary answer in `.primary_result` and committed writes in `.writes`. Memory writes already made in that run remain in SQLite. A failed primary run does not start memory extraction. Set `auto_recall=False` or `auto_update=False` in `MemoryPolicy` to disable the respective phase.
+
+`AgentResult.usage` remains primary generation usage. `memory_update.usage` reports the summarizer and memory agent's generation usage; `memory_embedding_usage` reports embedding calls and provider-reported input tokens separately. Recalled text is sent to the primary model in a user-level block and excluded from the returned `Conversation` continuation. It is still visible in `AgentResult.messages` and `.request_items`. Native v4.0 compaction can leave only opaque earlier history, which memory extraction cannot decode. Save snapshots explicitly if you need them:
+
+```python
+from legion import ConversationStore
+
+store = ConversationStore("legion-memory.db", namespace="user-123")
+if result.conversation is not None:
+    store.save("session-1", result.conversation)
+old = store.load("session-1")
+store.delete("session-1")
+
+for record in memory.list():
+    memory.delete(record.id)
+memory.clear()  # deletes any remaining records in this namespace
+```
+
+The SQLite file contains plaintext facts and conversation snapshots; choose its location and access permissions accordingly. `uv run python examples/memory.py` runs an offline demonstration with fake OpenAI clients and a temporary SQLite file. For a manual live demonstration, set your key in `.env` and run `uv run --env-file .env python examples/memory_live.py`. It tells the agent that the user is Ayush, his girlfriend is Dhruvi, and he loves biryani; a new agent then answers a question using the saved memory. Set `LEGION_MEMORY_DB` to choose the SQLite path. This live example makes billable calls and is never run by CI.
 
 ## Sequential multi-agent tasks
 
