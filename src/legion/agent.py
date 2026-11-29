@@ -70,7 +70,8 @@ def _serialize(value: Any) -> str:
         return value
     if value is not None and not isinstance(value, (bool, int, float, list, dict, Enum, BaseModel)):
         raise TypeError("Unsupported tool return type.")
-    normalized = TypeAdapter(Any).dump_python(value, mode="json")
+    adapter: TypeAdapter[Any] = TypeAdapter(Any)
+    normalized = adapter.dump_python(value, mode="json")
     return json.dumps(
         normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
