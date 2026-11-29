@@ -2,6 +2,7 @@
 
 from .agent import Agent as Agent
 from .agent import AgentResult as AgentResult
+from .agent import DelegationRecord as DelegationRecord
 from .agent import Step as Step
 from .agent import ToolExecution as ToolExecution
 from .context import CompactionEvent as CompactionEvent
@@ -15,6 +16,8 @@ from .exceptions import BadRequestError as BadRequestError
 from .exceptions import ConfigurationError as ConfigurationError
 from .exceptions import ContextBudgetExceededError as ContextBudgetExceededError
 from .exceptions import ContextLengthExceededError as ContextLengthExceededError
+from .exceptions import DelegationError as DelegationError
+from .exceptions import DelegationLimitError as DelegationLimitError
 from .exceptions import EmbeddingMismatchError as EmbeddingMismatchError
 from .exceptions import HierarchyConfigurationError as HierarchyConfigurationError
 from .exceptions import HierarchyError as HierarchyError
@@ -42,6 +45,9 @@ from .exceptions import ParallelConfigurationError as ParallelConfigurationError
 from .exceptions import ParallelMergerError as ParallelMergerError
 from .exceptions import ParallelTaskError as ParallelTaskError
 from .exceptions import RateLimitError as RateLimitError
+from .exceptions import RoutedAgentError as RoutedAgentError
+from .exceptions import RoutingConfigurationError as RoutingConfigurationError
+from .exceptions import RoutingError as RoutingError
 from .exceptions import TaskExecutionError as TaskExecutionError
 from .exceptions import ToolCallError as ToolCallError
 from .exceptions import ToolDefinitionError as ToolDefinitionError
@@ -85,5 +91,8 @@ from .orchestration import TaskResult as TaskResult
 from .parallel import ParallelLegion as ParallelLegion
 from .parallel import ParallelPartialResult as ParallelPartialResult
 from .parallel import ParallelResult as ParallelResult
+from .routing import Route as Route
+from .routing import Router as Router
+from .routing import RoutingResult as RoutingResult
 from .tools import Tool as Tool
 from .tools import tool as tool

@@ -1,6 +1,6 @@
 # Legion
 
-Legion v6.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, and sequential, hierarchical, parallel, or evaluator–optimizer multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v7.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, routing, delegation, and sequential, hierarchical, parallel, or evaluator–optimizer multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -157,6 +157,29 @@ memory.clear()  # deletes any remaining records in this namespace
 ```
 
 The SQLite file contains plaintext facts and conversation snapshots; choose its location and access permissions accordingly. `uv run python examples/memory.py` runs an offline demonstration with fake OpenAI clients and a temporary SQLite file. For a manual live demonstration, set your key in `.env` and run `uv run --env-file .env python examples/memory_live.py`. It tells the agent that the user is Ayush, his girlfriend is Dhruvi, and he loves biryani; a new agent then answers a question using the saved memory. Set `LEGION_MEMORY_DB` to choose the SQLite path. This live example makes billable calls and is never run by CI.
+
+## Routing and worker delegation
+
+`Router` asks a dedicated tool-free agent to choose one named route, then passes the original input to that route's agent. Invalid decisions get one correction attempt by default. Unchosen agents do not run. A selected agent can use `delegation=True` to spawn short-lived workers from its own tool loop:
+
+```python
+from legion import Agent, LLM, Route, Router
+
+llm = LLM("gpt-6-luna")
+dispatcher = Agent(llm=llm, role="Dispatcher", goal="Choose the right specialist")
+billing = Agent(llm=llm, role="Billing specialist", goal="Resolve billing questions",
+                delegation=True, max_workers=2)
+technical = Agent(llm=llm, role="Technical specialist", goal="Resolve product issues")
+router = Router(router=dispatcher, routes={
+    "billing": Route(agent=billing, description="Charges, invoices and refunds"),
+    "technical": Route(agent=technical, description="Product faults and errors"),
+})
+result = router.run("Why was I charged twice?")
+print(result.route_name, result.output)
+print(result.agent_result.delegations)
+```
+
+The parent model supplies each worker's role, goal, and self-contained instruction. Workers share its `LLM` client but receive no parent conversation, tools, context policy, or memory policy, and cannot delegate. `max_workers` limits worker starts per parent run; the parent's existing iteration and tool-call limits still apply. Worker failure stops the parent with `DelegationError` and a partial result. `AgentResult.usage` remains the parent's generation usage, `worker_usage` reports completed workers, and `total_usage` adds them. A routed result adds router usage to the chosen agent's `total_usage`. Routing and delegation may make additional billable calls. Run `uv run python examples/routing_delegation.py` for a fully offline demonstration. For separate manual live examples that print the routed request and spawned workers, set `.env` and run `uv run --env-file .env python examples/routing_live.py` or `uv run --env-file .env python examples/delegation_live.py`.
 
 ## Sequential multi-agent tasks
 

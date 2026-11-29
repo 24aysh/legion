@@ -157,6 +157,24 @@ class MaxToolCallsError(AgentError):
         self.result = result
 
 
+class DelegationError(AgentError):
+    """A spawned worker failed."""
+
+    def __init__(self, partial_result: AgentResult, tool_call_id: str) -> None:
+        super().__init__("Delegated worker failed.", response=partial_result.response)
+        self.partial_result = partial_result
+        self.tool_call_id = tool_call_id
+
+
+class DelegationLimitError(AgentError):
+    """The per-run spawned-worker budget was exhausted."""
+
+    def __init__(self, partial_result: AgentResult, limit: int) -> None:
+        super().__init__("Agent worker limit reached.", response=partial_result.response)
+        self.partial_result = partial_result
+        self.limit = limit
+
+
 class OrchestrationError(LegionError):
     """A sequential orchestration could not complete."""
 
@@ -167,6 +185,27 @@ class OrchestrationConfigurationError(OrchestrationError):
 
 class OrchestrationInputError(OrchestrationError, ValueError):
     """Invalid orchestration input."""
+
+
+class RoutingConfigurationError(OrchestrationError):
+    """Invalid router or route configuration."""
+
+
+class RoutingError(OrchestrationError):
+    """No route could be selected."""
+
+    def __init__(self, router_calls: list[AgentResult]) -> None:
+        super().__init__("Routing failed.")
+        self.router_calls = router_calls
+
+
+class RoutedAgentError(OrchestrationError):
+    """The chosen route's agent failed."""
+
+    def __init__(self, route_name: str, router_calls: list[AgentResult]) -> None:
+        super().__init__("Routed agent failed.")
+        self.route_name = route_name
+        self.router_calls = router_calls
 
 
 class TaskExecutionError(OrchestrationError):

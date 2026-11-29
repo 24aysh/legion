@@ -10,7 +10,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "6.0.0"
+    assert version("legion-sdk") == "7.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -93,6 +93,15 @@ def main() -> None:
         "MemoryUpdateError",
         "MemoryTranscriptTooLongError",
         "RECALL_HEADER",
+        "Route",
+        "Router",
+        "RoutingResult",
+        "RoutingConfigurationError",
+        "RoutingError",
+        "RoutedAgentError",
+        "DelegationRecord",
+        "DelegationError",
+        "DelegationLimitError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -121,6 +130,66 @@ def main() -> None:
     assert agent_result.output == "hello"
     assert agent_result.messages[0].role == "system"
     assert agent_result.messages[1] == legion.Message(role="user", content="hi")
+    route_agent = legion.Agent(llm=legion.LLM("wheel", client=client), role="Route", goal="Help")
+    route_client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                id="router",
+                model="wheel",
+                status="completed",
+                usage=None,
+                output=[
+                    SimpleNamespace(
+                        type="message",
+                        role="assistant",
+                        content=[SimpleNamespace(type="output_text", text='{"route":"first"}')],
+                    )
+                ],
+            )
+        )
+    )
+    routed = legion.Router(
+        router=legion.Agent(
+            llm=legion.LLM("wheel", client=route_client), role="Router", goal="Choose"
+        ),
+        routes={
+            "first": legion.Route(agent=route_agent, description="First route"),
+            "second": legion.Route(agent=agent, description="Second route"),
+        },
+    ).run("hi")
+    assert routed.route_name == "first" and routed.output == "hello"
+    delegated_responses = iter(
+        (
+            SimpleNamespace(
+                id="delegate",
+                model="wheel",
+                status="completed",
+                usage=None,
+                output=[
+                    SimpleNamespace(
+                        type="function_call",
+                        call_id="worker-1",
+                        name="delegate",
+                        arguments='{"role":"Worker","goal":"Help","instruction":"Check"}',
+                    )
+                ],
+            ),
+            raw,
+            raw,
+        )
+    )
+    delegate_client = SimpleNamespace(
+        responses=SimpleNamespace(create=lambda **kwargs: next(delegated_responses))
+    )
+    delegator = legion.Agent(
+        llm=legion.LLM("wheel", client=delegate_client),
+        role="Parent",
+        goal="Help",
+        delegation=True,
+    )
+    assert delegator.max_workers == 2
+    delegated = delegator.run("hi")
+    assert delegated.output == "hello" and len(delegated.delegations) == 1
     continued = agent.run("again", conversation=legion.Conversation())
     assert continued.conversation is not None
     assert continued.conversation.items[0]["content"] == "again"
@@ -255,7 +324,7 @@ def main() -> None:
         workers={"worker": agent},
     )
     assert hierarchy.run("hi").output == "hello"
-    print("Installed wheel: exports, typing, agents, orchestration and memory passed")
+    print("Installed wheel: exports, agents, orchestration, memory and routing passed")
 
 
 if __name__ == "__main__":
