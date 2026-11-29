@@ -7,14 +7,21 @@ import pytest
 from legion import LLM, ConfigurationError, InvalidMessageError, LLMError
 
 PAYLOAD = {
-    "id": "chatcmpl-wire",
-    "object": "chat.completion",
-    "created": 1,
+    "id": "resp-wire",
+    "object": "response",
+    "created_at": 1,
     "model": "wire-model",
-    "choices": [
-        {"index": 0, "message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}
+    "status": "completed",
+    "output": [
+        {
+            "id": "msg-1",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": "hello", "annotations": []}],
+        }
     ],
-    "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+    "usage": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5},
 }
 MESSAGES = [{"role": "user", "content": "hi"}]
 
@@ -54,12 +61,13 @@ def test_A14_A16_A17_A20_A21_wire(monkeypatch):
             "base_url": "https://example.invalid/v1",
         }
     ]
-    assert str(requests[0].url) == "https://example.invalid/v1/chat/completions"
+    assert str(requests[0].url) == "https://example.invalid/v1/responses"
     assert requests[0].headers["authorization"] == "Bearer environment-sentinel"
     assert json.loads(requests[0].content) == {
         "model": "m",
-        "messages": MESSAGES,
-        "max_completion_tokens": 32,
+        "input": MESSAGES,
+        "max_output_tokens": 32,
+        "store": False,
     }
     assert requests[0].extensions["timeout"]["read"] == 3
     assert clients[0].is_closed()

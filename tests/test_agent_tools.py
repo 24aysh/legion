@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import openai
 import pytest
-from conftest import FakeAsyncClient, FakeClient, response
+from conftest import FakeAsyncClient, FakeClient, legacy_request, response, responses_view
 from pydantic import BaseModel
 from test_errors import sdk_error
 
@@ -57,11 +57,11 @@ class ScriptedClient(FakeClient):
         self.replies = list(replies)
 
     def create(self, **kwargs):
-        self.calls.append(kwargs)
+        self.calls.append(legacy_request(kwargs))
         result = self.replies.pop(0)
         if isinstance(result, Exception):
             raise result
-        return result
+        return responses_view(result)
 
 
 class ScriptedAsyncClient(FakeAsyncClient):
@@ -70,8 +70,8 @@ class ScriptedAsyncClient(FakeAsyncClient):
         self.replies = list(replies)
 
     async def create(self, **kwargs):
-        self.calls.append(kwargs)
-        return self.replies.pop(0)
+        self.calls.append(legacy_request(kwargs))
+        return responses_view(self.replies.pop(0))
 
 
 @tool
@@ -125,12 +125,16 @@ def test_C10_C11_C20_round_trip():
             role="assistant",
             content="",
             tool_calls=[ToolCall(id="c1", name="add", arguments='{"a":2,"b":3}')],
+            response_items=result.steps[0].response.output_items,
         ),
         Message(role="tool", tool_call_id="c1", content="5"),
     ]
-    assert client.calls[1]["messages"][2]["tool_calls"] == [
-        {"id": "c1", "type": "function", "function": {"name": "add", "arguments": '{"a":2,"b":3}'}}
-    ]
+    assert client.calls[1]["messages"][2] == {
+        "type": "function_call",
+        "call_id": "c1",
+        "name": "add",
+        "arguments": '{"a":2,"b":3}',
+    }
     assert client.calls[1]["messages"][3] == {"role": "tool", "tool_call_id": "c1", "content": "5"}
     assert client.calls[0]["tools"] == client.calls[1]["tools"]
     assert client.calls[0]["tools"][0]["function"]["name"] == "add"
@@ -156,7 +160,9 @@ def test_C12_sequential_batch_and_c14_coercion():
     result = agent(client, tools=[record]).run("go")
     assert seen == [5, 6, 7]
     assert [item.tool_call_id for item in result.steps[0].tool_executions] == ["a", "b", "c"]
-    assert [item["tool_call_id"] for item in client.calls[1]["messages"][3:]] == ["a", "b", "c"]
+    assert [
+        item["tool_call_id"] for item in client.calls[1]["messages"] if item.get("role") == "tool"
+    ] == ["a", "b", "c"]
 
 
 def test_C3_nested_model_reaches_tool_as_model():
@@ -386,7 +392,7 @@ async def test_C27_async_model_cancellation():
         started.set()
         await asyncio.Event().wait()
 
-    client.chat.completions.create = create
+    client.responses.create = create
     task = asyncio.create_task(agent(client, tools=None).arun("go"))
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -408,11 +414,11 @@ async def test_C27_concurrent_runs_isolated():
 
     class ConcurrentClient(FakeAsyncClient):
         async def create(self, **kwargs):
-            self.calls.append(kwargs)
-            user = kwargs["messages"][1]["content"]
-            if len(kwargs["messages"]) == 2:
-                return tool_reply((user, "echo", '{"value":"' + user + '"}'))
-            return final(user)
+            self.calls.append(legacy_request(kwargs))
+            user = kwargs["input"][1]["content"]
+            if len(kwargs["input"]) == 2:
+                return responses_view(tool_reply((user, "echo", '{"value":"' + user + '"}')))
+            return responses_view(final(user))
 
     client = ConcurrentClient()
     runner = agent(client, tools=[echo])

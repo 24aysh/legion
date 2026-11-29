@@ -19,9 +19,18 @@ from legion.exceptions import (
     RateLimitError,
 )
 
-from .models import LLMResponse, Message, ToolCall, Usage
+from .models import FinishReason, LLMResponse, Message, ToolCall, Usage
 
-RESERVED = {"api_key", "base_url", "client", "async_client", "max_retries", "messages", "tools"}
+RESERVED = {
+    "api_key",
+    "base_url",
+    "client",
+    "async_client",
+    "max_retries",
+    "messages",
+    "input",
+    "tools",
+}
 UNSUPPORTED = {
     "tool_choice",
     "parallel_tool_calls",
@@ -31,6 +40,12 @@ UNSUPPORTED = {
     "stream_options",
     "audio",
     "modalities",
+    "stop",
+    "seed",
+    "n",
+    "max_completion_tokens",
+    "previous_response_id",
+    "conversation",
 }
 
 
@@ -45,8 +60,8 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
         raise ConfigurationError("This request capability is unsupported in Legion v1.0.")
     if "stream" in merged and merged["stream"] is not False:
         raise ConfigurationError("Streaming is unsupported in Legion v1.0.")
-    if "n" in merged and (type(merged["n"]) is not int or merged["n"] != 1):
-        raise ConfigurationError("Exactly one completion is supported.")
+    if "store" in merged and merged["store"] is not False:
+        raise ConfigurationError("Stored responses are unsupported.")
     body = merged.get("extra_body")
     protected = (
         RESERVED
@@ -56,6 +71,8 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
             "temperature",
             "max_tokens",
             "max_completion_tokens",
+            "max_output_tokens",
+            "store",
             "top_p",
             "stop",
             "seed",
@@ -67,9 +84,9 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
     if isinstance(body, Mapping) and protected.intersection(body):
         raise ConfigurationError("Extra body fields cannot override Legion request controls.")
     if "max_tokens" in merged:
-        if "max_completion_tokens" in merged:
+        if "max_output_tokens" in merged:
             raise ConfigurationError("Specify only one output token limit name.")
-        merged["max_completion_tokens"] = merged.pop("max_tokens")
+        merged["max_output_tokens"] = merged.pop("max_tokens")
     return merged
 
 
@@ -80,19 +97,29 @@ def encode_messages(messages: Sequence[Message | dict[str, Any]]) -> list[dict[s
         validated = [Message.model_validate(message) for message in messages]
         payload: list[dict[str, Any]] = []
         for message in validated:
-            item: dict[str, Any] = {"role": message.role, "content": message.content}
-            if message.tool_calls is not None:
-                item["tool_calls"] = [
+            if message.response_items is not None:
+                payload.extend(message.response_items)
+                continue
+            if message.role == "tool":
+                payload.append(
                     {
-                        "id": call.id,
-                        "type": "function",
-                        "function": {"name": call.name, "arguments": call.arguments},
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id,
+                        "output": message.content,
                     }
-                    for call in message.tool_calls
-                ]
-            if message.tool_call_id is not None:
-                item["tool_call_id"] = message.tool_call_id
-            payload.append(item)
+                )
+            else:
+                if message.role != "assistant" or message.content:
+                    payload.append({"role": message.role, "content": message.content})
+                for call in message.tool_calls or []:
+                    payload.append(
+                        {
+                            "type": "function_call",
+                            "call_id": call.id,
+                            "name": call.name,
+                            "arguments": call.arguments,
+                        }
+                    )
         return payload
     except ValidationError:
         raise InvalidMessageError("Messages require a supported role and string content.") from None
@@ -100,33 +127,59 @@ def encode_messages(messages: Sequence[Message | dict[str, Any]]) -> list[dict[s
 
 def normalize(response: Any) -> LLMResponse:
     try:
-        choice = response.choices[0]
+        if response.status not in ("completed", "incomplete"):
+            raise TypeError("Unexpected response status")
         reported_usage = getattr(response, "usage", None)
         usage = Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         if reported_usage is not None:
             usage = Usage(
-                prompt_tokens=reported_usage.prompt_tokens,
-                completion_tokens=reported_usage.completion_tokens,
+                prompt_tokens=reported_usage.input_tokens,
+                completion_tokens=reported_usage.output_tokens,
                 total_tokens=reported_usage.total_tokens,
             )
-        reason = choice.finish_reason
-        calls = getattr(choice.message, "tool_calls", None) or []
         normalized_calls = []
-        for call in calls:
-            if call.type != "function":
-                raise TypeError("Unsupported tool call type")
-            normalized_calls.append(
-                ToolCall(id=call.id, name=call.function.name, arguments=call.function.arguments)
+        parts = []
+        refused = False
+        output_items = []
+        for item in response.output:
+            output_items.append(
+                item.model_dump(exclude_none=True)
+                if hasattr(item, "model_dump")
+                else dict(vars(item))
             )
+            if item.type == "function_call":
+                normalized_calls.append(
+                    ToolCall(id=item.call_id, name=item.name, arguments=item.arguments)
+                )
+            elif item.type == "message":
+                for content in item.content:
+                    if content.type == "output_text":
+                        parts.append(content.text)
+                    elif content.type == "refusal":
+                        refused = True
+                    else:
+                        raise TypeError("Unsupported output content")
+            elif item.type != "reasoning":
+                raise TypeError("Unsupported output item")
+        if response.status == "incomplete":
+            detail = getattr(getattr(response, "incomplete_details", None), "reason", None)
+            reason: FinishReason = (
+                "length"
+                if detail == "max_output_tokens"
+                else "content_filter"
+                if detail == "content_filter"
+                else "other"
+            )
+        else:
+            reason = "tool_calls" if normalized_calls else "content_filter" if refused else "stop"
         return LLMResponse(
-            content=choice.message.content if choice.message.content is not None else "",
-            finish_reason=reason
-            if reason in ("stop", "length", "content_filter", "tool_calls")
-            else "other",
+            content="".join(parts),
+            finish_reason=reason,
             usage=usage,
             model=response.model,
             id=response.id,
             tool_calls=normalized_calls,
+            output_items=output_items,
             raw=response,
         )
     except (AttributeError, IndexError, TypeError, ValidationError):

@@ -252,7 +252,12 @@ class Agent:
                 raise MaxToolCallsError(partial)
             prepared = self._preflight(response)
             messages.append(
-                Message(role="assistant", content=response.content, tool_calls=response.tool_calls)
+                Message(
+                    role="assistant",
+                    content=response.content,
+                    tool_calls=response.tool_calls,
+                    response_items=response.output_items or None,
+                )
             )
             for call, selected, arguments in prepared:
                 started = time.monotonic()
@@ -298,7 +303,12 @@ class Agent:
                 raise MaxToolCallsError(partial)
             prepared = self._preflight(response)
             messages.append(
-                Message(role="assistant", content=response.content, tool_calls=response.tool_calls)
+                Message(
+                    role="assistant",
+                    content=response.content,
+                    tool_calls=response.tool_calls,
+                    response_items=response.output_items or None,
+                )
             )
             for call, selected, arguments in prepared:
                 started = time.monotonic()

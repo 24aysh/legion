@@ -28,9 +28,12 @@ class Message(BaseModel):
     content: str
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None
+    response_items: list[dict[str, Any]] | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def check_tool_fields(self) -> "Message":
+        if self.response_items is not None and self.role != "assistant":
+            raise ValueError("Only assistant messages may carry response items.")
         if self.tool_calls is not None and (self.role != "assistant" or not self.tool_calls):
             raise ValueError("Only assistant messages may carry nonempty tool calls.")
         if self.role == "tool":
@@ -56,4 +59,5 @@ class LLMResponse(BaseModel):
     model: str
     id: str
     tool_calls: list[ToolCall] = Field(default_factory=list, repr=False)
+    output_items: list[dict[str, Any]] = Field(default_factory=list, repr=False)
     raw: Any = Field(exclude=True, repr=False)
