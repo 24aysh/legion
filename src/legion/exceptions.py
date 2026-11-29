@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .agent import AgentResult
+    from .hierarchy import HierarchicalResult
     from .llm.models import LLMResponse
     from .orchestration import LegionResult
 
@@ -148,5 +149,41 @@ class TaskExecutionError(OrchestrationError):
 
     def __init__(self, task_name: str, partial_result: LegionResult) -> None:
         super().__init__(f"Task '{task_name}' failed.")
+        self.task_name = task_name
+        self.partial_result = partial_result
+
+
+class HierarchyError(OrchestrationError):
+    """A hierarchical orchestration could not complete."""
+
+
+class HierarchyConfigurationError(HierarchyError):
+    """Invalid hierarchical configuration."""
+
+
+class HierarchyLimitError(HierarchyError):
+    """A hierarchy budget was exhausted."""
+
+    partial_result: HierarchicalResult
+    reason: Literal["manager_decisions", "task_revisions"]
+
+    def __init__(
+        self,
+        reason: Literal["manager_decisions", "task_revisions"],
+        partial_result: HierarchicalResult,
+    ) -> None:
+        super().__init__(f"Hierarchy {reason} limit reached.")
+        self.reason = reason
+        self.partial_result = partial_result
+
+
+class HierarchyTaskError(HierarchyError):
+    """A manager or worker run failed."""
+
+    task_name: str | None
+    partial_result: HierarchicalResult
+
+    def __init__(self, task_name: str | None, partial_result: HierarchicalResult) -> None:
+        super().__init__("Hierarchy agent run failed.")
         self.task_name = task_name
         self.partial_result = partial_result
