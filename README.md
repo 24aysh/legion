@@ -1,6 +1,6 @@
 # Legion
 
-Legion v5.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v5.1 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential or hierarchical multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -130,6 +130,30 @@ print(result.output)
 ```
 
 `LegionResult.task_results` contains each exact handoff input and full `AgentResult`; `usage` sums completed agent runs. If an agent fails, `TaskExecutionError.partial_result` contains completed tasks and `__cause__` retains the original error. No automatic retry occurs. Run `uv run python examples/sequential_legion.py` for a fully offline demonstration.
+
+## Hierarchical orchestration
+
+`HierarchicalLegion` has a manager and a named pool of workers. The manager chooses a predefined task and worker, reviews the answer, and may request a bounded revision. Tasks have no preassigned agent. Every manager choice is validated; no worker outside the pool can run. Manager control replies must be plain JSON objects. This is separate from v5.0 `Legion`, whose fixed task order and agent assignments are unchanged.
+
+```python
+from legion import Agent, HierarchicalLegion, HierarchicalTask, LLM
+
+manager = Agent(llm=LLM("gpt-6-luna"), role="Manager", goal="Assign and review work")
+researcher = Agent(llm=LLM("gpt-6-luna"), role="Researcher", goal="Find useful facts")
+writer = Agent(llm=LLM("gpt-6-luna"), role="Writer", goal="Write clear summaries")
+team = HierarchicalLegion(
+    tasks=[
+        HierarchicalTask(name="research", description="Research the topic", expected_output="Key findings"),
+        HierarchicalTask(name="write", description="Write a report", expected_output="A concise report"),
+    ],
+    manager=manager,
+    workers={"researcher": researcher, "writer": writer},
+)
+result = team.run("Explain vector databases")
+print(result.output, result.usage.total_tokens)
+```
+
+The manager may choose task order. `HierarchicalResult` records accepted tasks, every delegation attempt and manager response, plus separate manager and worker usage. Invalid control consumes the finite decision budget. Manager or worker failures stop without retries and expose completed work in `HierarchyTaskError.partial_result`. Defaults are 32 manager decisions and 2 revisions per task. Run `uv run python examples/hierarchical_legion.py` for an offline scripted demonstration. For a live manager delegating to a researcher and explainer, run `uv run --env-file .env python examples/hierarchical_legion_live.py`; it logs assignment, worker execution and review as they happen, then prints the delegation record. Live OpenAI calls are not part of CI.
 
 ## Contract
 

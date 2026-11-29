@@ -15,6 +15,10 @@ from .exceptions import BadRequestError as BadRequestError
 from .exceptions import ConfigurationError as ConfigurationError
 from .exceptions import ContextBudgetExceededError as ContextBudgetExceededError
 from .exceptions import ContextLengthExceededError as ContextLengthExceededError
+from .exceptions import HierarchyConfigurationError as HierarchyConfigurationError
+from .exceptions import HierarchyError as HierarchyError
+from .exceptions import HierarchyLimitError as HierarchyLimitError
+from .exceptions import HierarchyTaskError as HierarchyTaskError
 from .exceptions import InvalidMessageError as InvalidMessageError
 from .exceptions import LegionError as LegionError
 from .exceptions import LLMConnectionError as LLMConnectionError
@@ -30,6 +34,11 @@ from .exceptions import TaskExecutionError as TaskExecutionError
 from .exceptions import ToolCallError as ToolCallError
 from .exceptions import ToolDefinitionError as ToolDefinitionError
 from .exceptions import ToolExecutionError as ToolExecutionError
+from .hierarchy import DelegationAttempt as DelegationAttempt
+from .hierarchy import HierarchicalLegion as HierarchicalLegion
+from .hierarchy import HierarchicalResult as HierarchicalResult
+from .hierarchy import HierarchicalTask as HierarchicalTask
+from .hierarchy import HierarchicalTaskResult as HierarchicalTaskResult
 from .llm import LLM as LLM
 from .llm import FinishReason as FinishReason
 from .llm import LLMResponse as LLMResponse
