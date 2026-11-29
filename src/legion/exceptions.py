@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from .hierarchy import HierarchicalResult
     from .llm.models import LLMResponse
     from .orchestration import LegionResult
+    from .parallel import ParallelPartialResult
 
 
 class LegionError(Exception):
@@ -186,4 +187,34 @@ class HierarchyTaskError(HierarchyError):
     def __init__(self, task_name: str | None, partial_result: HierarchicalResult) -> None:
         super().__init__("Hierarchy agent run failed.")
         self.task_name = task_name
+        self.partial_result = partial_result
+
+
+class ParallelConfigurationError(OrchestrationError):
+    """Invalid parallel orchestration configuration."""
+
+
+class ParallelTaskError(OrchestrationError):
+    """One or more parallel workers failed."""
+
+    task_name: str
+    failures: dict[str, Exception]
+    partial_result: ParallelPartialResult
+
+    def __init__(
+        self, task_name: str, failures: dict[str, Exception], partial_result: ParallelPartialResult
+    ) -> None:
+        super().__init__("Parallel task failed.")
+        self.task_name = task_name
+        self.failures = failures
+        self.partial_result = partial_result
+
+
+class ParallelMergerError(OrchestrationError):
+    """The merger failed after the workers completed."""
+
+    partial_result: ParallelPartialResult
+
+    def __init__(self, partial_result: ParallelPartialResult) -> None:
+        super().__init__("Parallel merger failed.")
         self.partial_result = partial_result
