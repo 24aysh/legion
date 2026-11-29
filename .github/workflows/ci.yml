@@ -36,7 +36,7 @@ jobs:
       - run: uv sync --locked
       - name: Install declared runtime lower bounds
         if: matrix.dependencies == 'minimum'
-        run: uv pip install 'openai==2.0.0' 'pydantic==2.11.0'
+        run: uv pip install 'openai==2.54.0' 'pydantic==2.11.0'
       - name: Offline acceptance tests
         run: uv run --no-sync pytest --junitxml=test-results.xml
       - name: Strict public typing
