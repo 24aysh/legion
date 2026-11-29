@@ -1,4 +1,4 @@
-"""A24/B18: run using the installed wheel from outside this checkout."""
+"""A24/B18/C28: run using the installed wheel from outside this checkout."""
 
 from importlib.metadata import version
 from importlib.resources import files
@@ -8,12 +8,22 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "2.0.0"
+    assert version("legion-sdk") == "3.0.0"
     for name in (
         "Agent",
         "AgentResult",
         "AgentError",
         "AgentConfigurationError",
+        "tool",
+        "Tool",
+        "ToolCall",
+        "ToolExecution",
+        "Step",
+        "ToolDefinitionError",
+        "ToolCallError",
+        "ToolExecutionError",
+        "MaxIterationsError",
+        "MaxToolCallsError",
         "LLM",
         "Message",
         "Usage",
@@ -36,12 +46,15 @@ def main() -> None:
     raw = SimpleNamespace(
         id="wheel",
         model="wheel",
+        status="completed",
         usage=None,
-        choices=[SimpleNamespace(message=SimpleNamespace(content="hello"), finish_reason="stop")],
+        output=[
+            SimpleNamespace(
+                type="message", content=[SimpleNamespace(type="output_text", text="hello")]
+            )
+        ],
     )
-    client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: raw))
-    )
+    client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: raw))
     result = legion.LLM("wheel", client=client).complete(
         [legion.Message(role="user", content="hi")]
     )
@@ -53,7 +66,33 @@ def main() -> None:
     assert agent_result.output == "hello"
     assert agent_result.messages[0].role == "system"
     assert agent_result.messages[1] == legion.Message(role="user", content="hi")
-    print("Installed wheel: exports, typing marker, completion and agent passed")
+
+    @legion.tool
+    def add(a: int, b: int) -> int:
+        """Add integers."""
+        return a + b
+
+    tool_call = SimpleNamespace(
+        type="function_call",
+        call_id="wheel-tool",
+        name="add",
+        arguments='{"a":2,"b":3}',
+    )
+    first = SimpleNamespace(
+        id="tool-1",
+        model="wheel",
+        status="completed",
+        usage=None,
+        output=[tool_call],
+    )
+    replies = iter((first, raw))
+    scripted = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: next(replies)))
+    tool_result = legion.Agent(
+        llm=legion.LLM("wheel", client=scripted), role="Calculator", goal="Add", tools=[add]
+    ).run("2+3")
+    assert tool_result.output == "hello" and tool_result.iterations == 2
+    assert tool_result.steps[0].tool_executions[0].output == "5"
+    print("Installed wheel: exports, typing marker, completion and tool agent passed")
 
 
 if __name__ == "__main__":

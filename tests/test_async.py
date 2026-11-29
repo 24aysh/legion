@@ -87,7 +87,7 @@ async def test_A20_borrowed_cancellation():
         started.set()
         await asyncio.Event().wait()
 
-    client.chat.completions.create = create
+    client.responses.create = create
     task = asyncio.create_task(LLM("m", async_client=client).acomplete(MESSAGES))
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
@@ -145,7 +145,7 @@ async def test_A9_A10_A11_async_normalization(reason):
 
 async def test_A22_async_malformed():
     with pytest.raises(LLMError):
-        await LLM("m", async_client=FakeAsyncClient(response(choices=[]))).acomplete(MESSAGES)
+        await LLM("m", async_client=FakeAsyncClient(response(model=None))).acomplete(MESSAGES)
 
 
 @pytest.mark.parametrize(

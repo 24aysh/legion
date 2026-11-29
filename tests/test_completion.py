@@ -60,7 +60,6 @@ def test_A9_A10_A11_normalization(reason, expected, content):
 @pytest.mark.parametrize(
     "changes",
     [
-        {"choices": []},
         {"model": None},
         {"id": 1},
         {"usage": SimpleNamespace(prompt_tokens=1)},
@@ -73,6 +72,13 @@ def test_A22_malformed(changes):
         LLM("m", client=FakeClient(response(**changes))).complete(
             [{"role": "user", "content": "hi"}]
         )
+
+
+def test_A22_empty_completed_output_is_empty_text():
+    result = LLM("m", client=FakeClient(response(choices=[]))).complete(
+        [{"role": "user", "content": "hi"}]
+    )
+    assert result.content == "" and result.finish_reason == "stop"
 
 
 async def test_A2_async_parity():

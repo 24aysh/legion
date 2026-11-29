@@ -6,7 +6,7 @@ from legion import LLM, Message
 
 
 def main() -> None:
-    llm = LLM(os.getenv("LEGION_MODEL", "gpt-4o-mini"), max_tokens=32, timeout=30)
+    llm = LLM(os.getenv("LEGION_MODEL", "gpt-6-luna"), max_tokens=128, timeout=30)
     result = llm.complete([Message(role="user", content="Say hi.")])
     print(result.model_dump_json(indent=2))
 

@@ -5,7 +5,7 @@ import asyncio
 import httpx
 import openai
 import pytest
-from conftest import FakeAsyncClient, FakeClient, response
+from conftest import FakeAsyncClient, FakeClient, legacy_request, response, responses_view
 from test_errors import sdk_error
 
 from legion import (
@@ -65,7 +65,7 @@ def test_B9_B12_nonfinal_sync(reason: str):
     assert caught.value.response is not None
     assert caught.value.response.raw is raw
     assert caught.value.response.content == "partial"
-    assert caught.value.response.finish_reason == (reason if reason != "tool_calls" else "other")
+    assert caught.value.response.finish_reason == ("other" if reason == "tool_calls" else reason)
     assert len(client.calls) == 1
 
 
@@ -134,7 +134,7 @@ async def test_B14_async_cancellation():
         started.set()
         await asyncio.Event().wait()
 
-    client.chat.completions.create = create
+    client.responses.create = create
     task = asyncio.create_task(make_agent(async_client=client).arun("hi"))
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
@@ -155,15 +155,15 @@ async def test_B15_concurrent_async_runs_are_isolated():
     client = FakeAsyncClient()
 
     async def create(**kwargs):
-        client.calls.append(kwargs)
-        user_input = kwargs["messages"][1]["content"]
+        client.calls.append(legacy_request(kwargs))
+        user_input = kwargs["input"][1]["content"]
         entered[user_input].set()
         await release.wait()
         raw = response()
         raw.choices[0].message.content = f"answer to {user_input}"
-        return raw
+        return responses_view(raw)
 
-    client.chat.completions.create = create
+    client.responses.create = create
     agent = make_agent(async_client=client)
     first = asyncio.create_task(agent.arun("first"))
     second = asyncio.create_task(agent.arun("second"))

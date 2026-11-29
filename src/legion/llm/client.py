@@ -10,6 +10,7 @@ from typing import Any
 import openai
 
 from legion.exceptions import ConfigurationError
+from legion.tools import Tool
 
 from ._openai import (
     RESERVED,
@@ -72,7 +73,7 @@ class LLM:
         if RESERVED.intersection(overrides):
             raise ConfigurationError("Transport options cannot be overridden per call.")
         options = validate_options({**deepcopy(self._options), **deepcopy(overrides)})
-        return {**options, "messages": payload}
+        return {**options, "input": payload, "store": False}
 
     def _client_options(self) -> dict[str, Any]:
         if not self._api_key:
@@ -83,42 +84,77 @@ class LLM:
         return options
 
     def complete(
-        self, messages: Sequence[Message | dict[str, Any]], **overrides: Any
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+        **overrides: Any,
     ) -> LLMResponse:
         request = self._request(messages, overrides)
+        request.update(self._tool_request(tools))
         started = time.monotonic()
         try:
             if self._client is not None:
-                create = self._client.chat.completions.create
+                create = self._client.responses.create
                 check_keywords(create, request)
                 result = normalize(create(**request))
             else:
                 with openai.OpenAI(**self._client_options()) as client:
-                    check_keywords(client.chat.completions.create, request)
-                    result = normalize(client.chat.completions.create(**request))
+                    check_keywords(client.responses.create, request)
+                    result = normalize(client.responses.create(**request))
         except openai.APIError as error:
             raise translate_error(error) from error
-        self._log(result, len(request["messages"]), started)
+        self._log(result, len(messages), started)
         return result
 
     async def acomplete(
-        self, messages: Sequence[Message | dict[str, Any]], **overrides: Any
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+        **overrides: Any,
     ) -> LLMResponse:
         request = self._request(messages, overrides)
+        request.update(self._tool_request(tools))
         started = time.monotonic()
         try:
             if self._async_client is not None:
-                create = self._async_client.chat.completions.create
+                create = self._async_client.responses.create
                 check_keywords(create, request)
                 result = normalize(await create(**request))
             else:
                 async with openai.AsyncOpenAI(**self._client_options()) as client:
-                    check_keywords(client.chat.completions.create, request)
-                    result = normalize(await client.chat.completions.create(**request))
+                    check_keywords(client.responses.create, request)
+                    result = normalize(await client.responses.create(**request))
         except openai.APIError as error:
             raise translate_error(error) from error
-        self._log(result, len(request["messages"]), started)
+        self._log(result, len(messages), started)
         return result
+
+    def _tool_request(self, tools: Sequence[Tool] | None) -> dict[str, Any]:
+        if tools is None:
+            return {}
+        if isinstance(tools, (str, bytes)) or not isinstance(tools, Sequence):
+            raise ConfigurationError("Tools must be a sequence of Tool objects.")
+        if not tools:
+            return {}
+        if any(not isinstance(item, Tool) for item in tools):
+            raise ConfigurationError("Tools must be Tool objects.")
+        names = [item.name for item in tools]
+        if len(names) != len(set(names)):
+            raise ConfigurationError("Tool names must be unique.")
+        return {
+            "tools": [
+                {
+                    "type": "function",
+                    "name": item.name,
+                    "description": item.description,
+                    "parameters": item.parameters,
+                    "strict": False,
+                }
+                for item in tools
+            ]
+        }
 
     def _log(self, result: LLMResponse, count: int, started: float) -> None:
         model = result.model
