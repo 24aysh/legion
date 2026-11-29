@@ -1,6 +1,6 @@
 # Legion
 
-Legion v5.1 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential or hierarchical multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v5.2 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential, hierarchical, or parallel multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -154,6 +154,30 @@ print(result.output, result.usage.total_tokens)
 ```
 
 The manager may choose task order. `HierarchicalResult` records accepted tasks, every delegation attempt and manager response, plus separate manager and worker usage. Invalid control consumes the finite decision budget. Manager or worker failures stop without retries and expose completed work in `HierarchyTaskError.partial_result`. Defaults are 32 manager decisions and 2 revisions per task. Run `uv run python examples/hierarchical_legion.py` for an offline scripted demonstration. For a live manager delegating to a researcher and explainer, run `uv run --env-file .env python examples/hierarchical_legion_live.py`; it logs assignment, worker execution and review as they happen, then prints the delegation record. Live OpenAI calls are not part of CI.
+
+## Parallel orchestration
+
+`ParallelLegion` runs two or more independent `Task` objects concurrently, then sends their outputs in task order to a caller-supplied merger agent. Each task needs a distinct agent. `max_concurrency` (default 4) limits how many workers start at once. `run` uses threads; `arun` uses native async requests. The merger starts only when all workers succeed.
+
+```python
+from legion import Agent, LLM, ParallelLegion, Task
+
+researcher = Agent(llm=LLM("gpt-6-luna"), role="Researcher", goal="Find facts")
+reviewer = Agent(llm=LLM("gpt-6-luna"), role="Reviewer", goal="Find caveats")
+merger = Agent(llm=LLM("gpt-6-luna"), role="Merger", goal="Combine findings")
+team = ParallelLegion(
+    tasks=[
+        Task(name="facts", description="Research facts", expected_output="Key facts", agent=researcher),
+        Task(name="caveats", description="Find caveats", expected_output="Key caveats", agent=reviewer),
+    ],
+    merger=merger,
+    max_concurrency=2,
+)
+result = team.run("Explain vector databases")
+print(result.output, result.usage.total_tokens)
+```
+
+`ParallelResult.task_results` and the merger input follow task definition order, even if workers finish in another order. `worker_usage`, `merger_usage`, and `usage` expose component-wise totals. Worker failures raise `ParallelTaskError` with completed results in `.partial_result` and observed failures in `.failures`. Merger failures raise `ParallelMergerError` with all worker results. Both retain the original exception as `__cause__`. No worker output is truncated or summarized by this orchestration layer. Run `uv run python examples/parallel_legion.py` for an offline demonstration. For a live example that prints each agent's input and output plus the final merged result, use `uv run --env-file .env python examples/parallel_legion_live.py`.
 
 ## Contract
 

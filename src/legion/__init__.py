@@ -29,6 +29,9 @@ from .exceptions import MaxToolCallsError as MaxToolCallsError
 from .exceptions import OrchestrationConfigurationError as OrchestrationConfigurationError
 from .exceptions import OrchestrationError as OrchestrationError
 from .exceptions import OrchestrationInputError as OrchestrationInputError
+from .exceptions import ParallelConfigurationError as ParallelConfigurationError
+from .exceptions import ParallelMergerError as ParallelMergerError
+from .exceptions import ParallelTaskError as ParallelTaskError
 from .exceptions import RateLimitError as RateLimitError
 from .exceptions import TaskExecutionError as TaskExecutionError
 from .exceptions import ToolCallError as ToolCallError
@@ -50,5 +53,8 @@ from .orchestration import Legion as Legion
 from .orchestration import LegionResult as LegionResult
 from .orchestration import Task as Task
 from .orchestration import TaskResult as TaskResult
+from .parallel import ParallelLegion as ParallelLegion
+from .parallel import ParallelPartialResult as ParallelPartialResult
+from .parallel import ParallelResult as ParallelResult
 from .tools import Tool as Tool
 from .tools import tool as tool
