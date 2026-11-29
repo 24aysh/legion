@@ -1,6 +1,6 @@
 # Legion
 
-Legion v5.2 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential, hierarchical, or parallel multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v5.3 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential, hierarchical, parallel, or evaluator–optimizer multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -178,6 +178,30 @@ print(result.output, result.usage.total_tokens)
 ```
 
 `ParallelResult.task_results` and the merger input follow task definition order, even if workers finish in another order. `worker_usage`, `merger_usage`, and `usage` expose component-wise totals. Worker failures raise `ParallelTaskError` with completed results in `.partial_result` and observed failures in `.failures`. Merger failures raise `ParallelMergerError` with all worker results. Both retain the original exception as `__cause__`. No worker output is truncated or summarized by this orchestration layer. Run `uv run python examples/parallel_legion.py` for an offline demonstration. For a live example that prints each agent's input and output plus the final merged result, use `uv run --env-file .env python examples/parallel_legion_live.py`.
+
+## Evaluator–optimizer
+
+`EvaluatorOptimizer` asks a task's writer agent for a draft and a separate critic agent for a JSON verdict. A rejection with specific feedback prompts a complete revision. A successful result contains the accepted writer draft, every round, and separate writer and critic usage. A rejected final round raises `OptimizationLimitError` with the last draft and all completed rounds in `.partial_result`.
+
+```python
+from legion import Agent, EvaluatorOptimizer, LLM, Task
+
+writer = Agent(llm=LLM("gpt-6-luna"), role="Writer", goal="Explain clearly")
+critic = Agent(llm=LLM("gpt-6-luna"), role="Critic", goal="Review accuracy and clarity")
+optimizer = EvaluatorOptimizer(
+    task=Task(
+        description="Explain vector databases to a beginner",
+        expected_output="One clear paragraph with an example and a limitation",
+        agent=writer,
+    ),
+    critic=critic,
+    max_rounds=3,
+)
+result = optimizer.run("What is a vector database?")
+print(result.output)
+```
+
+The critic must reply with exactly `{"accepted": true|false, "feedback": "..."}` as plain JSON; a rejection requires nonblank feedback. Malformed verdicts raise `OptimizationProtocolError`; writer or critic failures raise `OptimizationExecutionError` with the original as `__cause__` and completed work in `.partial_result`. Calls are stateless and do not share a `Conversation`. Run `uv run python examples/evaluator_optimizer.py` for an offline demonstration. To see real drafts, feedback, and changes between rounds, run `uv run --env-file .env python examples/evaluator_optimizer_live.py "Explain the Mughal Empire"`. This live example uses a topic-neutral task; the command-line question becomes the original request. The critic may accept the first draft, so a revision is not guaranteed. No live OpenAI test is part of CI.
 
 ## Contract
 
