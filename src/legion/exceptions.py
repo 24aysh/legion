@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from .agent import AgentResult
     from .hierarchy import HierarchicalResult
     from .llm.models import LLMResponse
+    from .optimizer import OptimizationPartialResult
     from .orchestration import LegionResult
     from .parallel import ParallelPartialResult
 
@@ -217,4 +218,49 @@ class ParallelMergerError(OrchestrationError):
 
     def __init__(self, partial_result: ParallelPartialResult) -> None:
         super().__init__("Parallel merger failed.")
+        self.partial_result = partial_result
+
+
+class OptimizationConfigurationError(OrchestrationError):
+    """Invalid evaluator–optimizer configuration."""
+
+
+class OptimizationExecutionError(OrchestrationError):
+    """The writer or critic agent failed during a round."""
+
+    phase: Literal["writer", "critic"]
+    round_number: int
+    partial_result: OptimizationPartialResult
+
+    def __init__(
+        self,
+        phase: Literal["writer", "critic"],
+        round_number: int,
+        partial_result: OptimizationPartialResult,
+    ) -> None:
+        super().__init__(f"Optimization {phase} failed in round {round_number}.")
+        self.phase = phase
+        self.round_number = round_number
+        self.partial_result = partial_result
+
+
+class OptimizationProtocolError(OrchestrationError):
+    """The critic returned no valid verdict."""
+
+    round_number: int
+    partial_result: OptimizationPartialResult
+
+    def __init__(self, round_number: int, partial_result: OptimizationPartialResult) -> None:
+        super().__init__(f"Critic response is invalid in round {round_number}.")
+        self.round_number = round_number
+        self.partial_result = partial_result
+
+
+class OptimizationLimitError(OrchestrationError):
+    """The critic did not accept within the configured rounds."""
+
+    partial_result: OptimizationPartialResult
+
+    def __init__(self, round_number: int, partial_result: OptimizationPartialResult) -> None:
+        super().__init__(f"Optimization was not accepted after {round_number} rounds.")
         self.partial_result = partial_result

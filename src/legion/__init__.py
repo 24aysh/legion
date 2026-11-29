@@ -26,6 +26,10 @@ from .exceptions import LLMError as LLMError
 from .exceptions import LLMTimeoutError as LLMTimeoutError
 from .exceptions import MaxIterationsError as MaxIterationsError
 from .exceptions import MaxToolCallsError as MaxToolCallsError
+from .exceptions import OptimizationConfigurationError as OptimizationConfigurationError
+from .exceptions import OptimizationExecutionError as OptimizationExecutionError
+from .exceptions import OptimizationLimitError as OptimizationLimitError
+from .exceptions import OptimizationProtocolError as OptimizationProtocolError
 from .exceptions import OrchestrationConfigurationError as OrchestrationConfigurationError
 from .exceptions import OrchestrationError as OrchestrationError
 from .exceptions import OrchestrationInputError as OrchestrationInputError
@@ -49,6 +53,10 @@ from .llm import Message as Message
 from .llm import Role as Role
 from .llm import ToolCall as ToolCall
 from .llm import Usage as Usage
+from .optimizer import EvaluatorOptimizer as EvaluatorOptimizer
+from .optimizer import OptimizationPartialResult as OptimizationPartialResult
+from .optimizer import OptimizationResult as OptimizationResult
+from .optimizer import OptimizationRound as OptimizationRound
 from .orchestration import Legion as Legion
 from .orchestration import LegionResult as LegionResult
 from .orchestration import Task as Task
