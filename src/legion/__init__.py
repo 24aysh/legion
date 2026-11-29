@@ -4,11 +4,16 @@ from .agent import Agent as Agent
 from .agent import AgentResult as AgentResult
 from .agent import Step as Step
 from .agent import ToolExecution as ToolExecution
+from .context import CompactionEvent as CompactionEvent
+from .context import CompactionResult as CompactionResult
+from .context import ContextPolicy as ContextPolicy
+from .context import Conversation as Conversation
 from .exceptions import AgentConfigurationError as AgentConfigurationError
 from .exceptions import AgentError as AgentError
 from .exceptions import AuthenticationError as AuthenticationError
 from .exceptions import BadRequestError as BadRequestError
 from .exceptions import ConfigurationError as ConfigurationError
+from .exceptions import ContextBudgetExceededError as ContextBudgetExceededError
 from .exceptions import ContextLengthExceededError as ContextLengthExceededError
 from .exceptions import InvalidMessageError as InvalidMessageError
 from .exceptions import LegionError as LegionError
