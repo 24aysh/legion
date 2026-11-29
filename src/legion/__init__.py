@@ -22,7 +22,11 @@ from .exceptions import LLMError as LLMError
 from .exceptions import LLMTimeoutError as LLMTimeoutError
 from .exceptions import MaxIterationsError as MaxIterationsError
 from .exceptions import MaxToolCallsError as MaxToolCallsError
+from .exceptions import OrchestrationConfigurationError as OrchestrationConfigurationError
+from .exceptions import OrchestrationError as OrchestrationError
+from .exceptions import OrchestrationInputError as OrchestrationInputError
 from .exceptions import RateLimitError as RateLimitError
+from .exceptions import TaskExecutionError as TaskExecutionError
 from .exceptions import ToolCallError as ToolCallError
 from .exceptions import ToolDefinitionError as ToolDefinitionError
 from .exceptions import ToolExecutionError as ToolExecutionError
@@ -33,5 +37,9 @@ from .llm import Message as Message
 from .llm import Role as Role
 from .llm import ToolCall as ToolCall
 from .llm import Usage as Usage
+from .orchestration import Legion as Legion
+from .orchestration import LegionResult as LegionResult
+from .orchestration import Task as Task
+from .orchestration import TaskResult as TaskResult
 from .tools import Tool as Tool
 from .tools import tool as tool

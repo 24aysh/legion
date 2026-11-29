@@ -1,6 +1,6 @@
 # Legion
 
-Legion v4.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, and caller-owned conversation context. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v5.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, and sequential multi-agent tasks. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -110,7 +110,26 @@ The input conversation is never changed; you may keep it to branch later. A cont
 
 With `ContextPolicy`, Legion calls `responses.input_tokens.count` before each model request. When the count reaches the configured threshold, it calls `responses.compact` on completed history and recounts. Set `max_context_tokens` to your model's actual window and reserve space for output and reasoning. These extra API calls add latency. `AgentResult.input_token_counts` and `.compactions` report what happened; `.request_items` is the final request's exact Responses input. `iterations` and `usage` still describe generation calls only. `Agent.compact(conversation)` and `acompact` allow explicit compaction. If the request still exceeds the budget, Legion raises `ContextBudgetExceededError` without trimming user input or tool output. The compacted history is opaque and may not preserve every old detail.
 
-Run `uv run python examples/context_chat.py` for an offline scripted two-turn example that shows a compaction event. For a real two-turn request, configure `.env` and run `uv run --env-file .env python examples/context_live.py`. Set `LEGION_CONTEXT_TOKENS` and `LEGION_OUTPUT_RESERVE` to values appropriate for the selected model. There are no live OpenAI tests in CI.
+Run `uv run python examples/context_chat.py` for an offline scripted two-turn example that shows a compaction event. For real requests, configure `.env` and use `examples/context_live.py` for ordinary continuation or `examples/context_compaction_live.py` to log conversation snapshots before and after native compaction. For example: `uv run --env-file .env python examples/context_compaction_live.py`. Set `LEGION_CONTEXT_TOKENS` and `LEGION_OUTPUT_RESERVE` to values appropriate for the selected model. There are no live OpenAI tests in CI.
+
+## Sequential multi-agent tasks
+
+Use `Task` to assign work to an existing agent, then run an ordered `Legion`. Each task receives the original request and all earlier task outputs as labeled text. `expected_output` describes the desired answer; v5.0 does not validate it. Runs do not share a `Conversation` between agents.
+
+```python
+from legion import Agent, LLM, Task, Legion
+
+researcher = Agent(llm=LLM("gpt-6-luna"), role="Researcher", goal="Find useful facts")
+writer = Agent(llm=LLM("gpt-6-luna"), role="Writer", goal="Write clear summaries")
+workflow = Legion(tasks=[
+    Task(name="research", description="Research the request", expected_output="Key findings", agent=researcher),
+    Task(name="write", description="Write a summary", expected_output="A concise summary", agent=writer),
+])
+result = workflow.run("Explain vector databases")
+print(result.output)
+```
+
+`LegionResult.task_results` contains each exact handoff input and full `AgentResult`; `usage` sums completed agent runs. If an agent fails, `TaskExecutionError.partial_result` contains completed tasks and `__cause__` retains the original error. No automatic retry occurs. Run `uv run python examples/sequential_legion.py` for a fully offline demonstration.
 
 ## Contract
 

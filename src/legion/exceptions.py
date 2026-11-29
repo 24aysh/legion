@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from .agent import AgentResult
     from .llm.models import LLMResponse
+    from .orchestration import LegionResult
 
 
 class LegionError(Exception):
@@ -125,3 +126,27 @@ class MaxToolCallsError(AgentError):
     def __init__(self, result: AgentResult) -> None:
         super().__init__("Agent tool call limit reached.", response=result.response)
         self.result = result
+
+
+class OrchestrationError(LegionError):
+    """A sequential orchestration could not complete."""
+
+
+class OrchestrationConfigurationError(OrchestrationError):
+    """Invalid task or orchestration configuration."""
+
+
+class OrchestrationInputError(OrchestrationError, ValueError):
+    """Invalid orchestration input."""
+
+
+class TaskExecutionError(OrchestrationError):
+    """An assigned agent failed; completed tasks remain inspectable."""
+
+    task_name: str
+    partial_result: LegionResult
+
+    def __init__(self, task_name: str, partial_result: LegionResult) -> None:
+        super().__init__(f"Task '{task_name}' failed.")
+        self.task_name = task_name
+        self.partial_result = partial_result
