@@ -46,12 +46,15 @@ def main() -> None:
     raw = SimpleNamespace(
         id="wheel",
         model="wheel",
+        status="completed",
         usage=None,
-        choices=[SimpleNamespace(message=SimpleNamespace(content="hello"), finish_reason="stop")],
+        output=[
+            SimpleNamespace(
+                type="message", content=[SimpleNamespace(type="output_text", text="hello")]
+            )
+        ],
     )
-    client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: raw))
-    )
+    client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: raw))
     result = legion.LLM("wheel", client=client).complete(
         [legion.Message(role="user", content="hi")]
     )
@@ -70,25 +73,20 @@ def main() -> None:
         return a + b
 
     tool_call = SimpleNamespace(
-        id="wheel-tool",
-        type="function",
-        function=SimpleNamespace(name="add", arguments='{"a":2,"b":3}'),
+        type="function_call",
+        call_id="wheel-tool",
+        name="add",
+        arguments='{"a":2,"b":3}',
     )
     first = SimpleNamespace(
         id="tool-1",
         model="wheel",
+        status="completed",
         usage=None,
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(content=None, tool_calls=[tool_call]),
-                finish_reason="tool_calls",
-            )
-        ],
+        output=[tool_call],
     )
     replies = iter((first, raw))
-    scripted = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: next(replies)))
-    )
+    scripted = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: next(replies)))
     tool_result = legion.Agent(
         llm=legion.LLM("wheel", client=scripted), role="Calculator", goal="Add", tools=[add]
     ).run("2+3")
