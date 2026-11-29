@@ -1,6 +1,6 @@
 # Legion
 
-Legion v3.0 is a typed Python SDK for the OpenAI **Responses API** and bounded tool-using agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v4.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, and caller-owned conversation context. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -39,7 +39,7 @@ async def say_hi() -> str:
 
 ## Single agents
 
-An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonblank persona. These values are read-only. It builds a deterministic system prompt and sends that plus one user input to the LLM. Without tools, each `run` or `arun` makes exactly one completion request. Runs do not share conversation history.
+An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonblank persona. These values are read-only. It builds a deterministic system prompt and sends that plus one user input to the LLM. Without tools, each `run` or `arun` makes exactly one generation request. Runs do not share conversation history unless you pass a `Conversation`.
 
 ```python
 from legion import Agent, LLM
@@ -85,9 +85,36 @@ print(result.output, result.iterations, result.usage.total_tokens)
 
 This live example lets the model choose whether to call the tool. To see a guaranteed tool call without a key or network, run `uv run python examples/tool_agent.py`. `run` accepts synchronous tools; `arun` accepts asynchronous tools. Mixed tool sets and incompatible run methods fail before an LLM request. The defaults are 8 LLM requests and 32 tool calls per run; constructor settings and per-run `max_iterations=` / `max_tool_calls=` can change them. A limit error exposes a partial result through `.result`. `AgentResult.response` is the final model response, `.messages` is the final request transcript, `.usage` sums model usage across requests, and `.steps` records each model response and successful tool execution. These fields can contain sensitive content when accessed or serialized.
 
+## Conversation and context
+
+Runs are fresh by default. Pass `Conversation()` to start an explicit multi-turn conversation, then use the new value returned by each successful run:
+
+```python
+from legion import Agent, ContextPolicy, Conversation, LLM
+
+agent = Agent(
+    llm=LLM("gpt-6-luna", max_tokens=512),
+    role="Assistant",
+    goal="Answer clearly",
+    context=ContextPolicy(max_context_tokens=32000, output_reserve=1024),
+)
+conversation = Conversation()
+first = agent.run("My name is Ada.", conversation=conversation)
+conversation = first.conversation
+assert conversation is not None
+second = agent.run("What is my name?", conversation=conversation)
+print(second.output)
+```
+
+The input conversation is never changed; you may keep it to branch later. A continuation is bound to the same model and exact system prompt. `Conversation.items` exposes defensive copies of the complete Responses history, including reasoning and function items. It is sensitive data. `clear()` returns a fresh empty conversation. The agent uses `store=False`, manual item replay, and no OpenAI-hosted conversation.
+
+With `ContextPolicy`, Legion calls `responses.input_tokens.count` before each model request. When the count reaches the configured threshold, it calls `responses.compact` on completed history and recounts. Set `max_context_tokens` to your model's actual window and reserve space for output and reasoning. These extra API calls add latency. `AgentResult.input_token_counts` and `.compactions` report what happened; `.request_items` is the final request's exact Responses input. `iterations` and `usage` still describe generation calls only. `Agent.compact(conversation)` and `acompact` allow explicit compaction. If the request still exceeds the budget, Legion raises `ContextBudgetExceededError` without trimming user input or tool output. The compacted history is opaque and may not preserve every old detail.
+
+Run `uv run python examples/context_chat.py` for an offline scripted two-turn example that shows a compaction event. For a real two-turn request, configure `.env` and run `uv run --env-file .env python examples/context_live.py`. Set `LEGION_CONTEXT_TOKENS` and `LEGION_OUTPUT_RESERVE` to values appropriate for the selected model. There are no live OpenAI tests in CI.
+
 ## Contract
 
-- Accept a nonempty sequence of text `Message` objects or dictionaries. Roles: `system`, `user`, `assistant`, `tool`; tool messages require a call ID and assistant tool calls carry structured IDs, names, and raw JSON arguments. Validation runs before requests. Calls do not retain history.
+- Accept a nonempty sequence of text `Message` objects or dictionaries. Roles: `system`, `user`, `assistant`, `tool`; tool messages require a call ID and assistant tool calls carry structured IDs, names, and raw JSON arguments. Validation runs before requests. `LLM` calls do not retain history; callers pass it explicitly.
 - Constructor settings: required `model`; optional `temperature`, `max_tokens`, `top_p`, `stop`, `seed`, `timeout`, credentials, `base_url`, and client injection. Per-call settings win; overriding with `None` removes a setting. Top-level `None` is omitted.
 - `max_tokens` maps to `max_output_tokens`. You may use the canonical name instead; setting both is an error. `stop`, `seed`, `n`, and `max_completion_tokens` are rejected. Model-specific capabilities/ranges are checked by OpenAI.
 - SDK-supported extras such as `user=` pass through. Unsupported keywords fail clearly; passthrough is provider-specific. Function tools are supported per call; streaming, JSON mode, multimodal input and multiple choices are rejected. Transport settings cannot be overridden per call. `extra_body` extension fields cannot replace Legion's message/configuration controls or enable excluded capabilities.
@@ -136,6 +163,7 @@ AgentError (incomplete agent response; exposes response)
   ToolExecutionError
   MaxIterationsError
   MaxToolCallsError
+  ContextBudgetExceededError
 ToolDefinitionError
 ```
 

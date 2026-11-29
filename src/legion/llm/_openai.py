@@ -126,6 +126,19 @@ def encode_messages(messages: Sequence[Message | dict[str, Any]]) -> list[dict[s
 
 
 def normalize(response: Any) -> LLMResponse:
+    def plain(value: Any) -> Any:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(exclude_none=True)
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        if hasattr(value, "__dict__"):
+            return plain(vars(value))
+        raise TypeError("Unsupported provider item")
+
     try:
         if response.status not in ("completed", "incomplete"):
             raise TypeError("Unexpected response status")
@@ -142,11 +155,7 @@ def normalize(response: Any) -> LLMResponse:
         refused = False
         output_items = []
         for item in response.output:
-            output_items.append(
-                item.model_dump(exclude_none=True)
-                if hasattr(item, "model_dump")
-                else dict(vars(item))
-            )
+            output_items.append(plain(item))
             if item.type == "function_call":
                 normalized_calls.append(
                     ToolCall(id=item.call_id, name=item.name, arguments=item.arguments)

@@ -1,16 +1,22 @@
 """Bounded, one-run agent execution with explicit function tools."""
 
+import hashlib
 import json
+import logging
 import time
 from collections.abc import Sequence
+from copy import deepcopy
 from enum import Enum
+from math import floor
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from .context import CompactionEvent, CompactionResult, ContextPolicy, Conversation
 from .exceptions import (
     AgentConfigurationError,
     AgentError,
+    ContextBudgetExceededError,
     InvalidMessageError,
     MaxIterationsError,
     MaxToolCallsError,
@@ -18,6 +24,7 @@ from .exceptions import (
     ToolExecutionError,
 )
 from .llm import LLM, LLMResponse, Message, ToolCall, Usage
+from .llm._openai import encode_messages
 from .tools import Tool
 
 
@@ -39,13 +46,17 @@ class Step(BaseModel):
 class AgentResult(BaseModel):
     """Final or exception-attached partial data for one agent run."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", arbitrary_types_allowed=True)
     output: str = Field(repr=False)
     response: LLMResponse = Field(repr=False)
     messages: list[Message] = Field(repr=False)
     usage: Usage
     iterations: int = Field(ge=1)
     steps: list[Step] = Field(repr=False)
+    conversation: Conversation | None = Field(default=None, repr=False)
+    compactions: list[CompactionEvent] = Field(default_factory=list)
+    input_token_counts: list[int] = Field(default_factory=list)
+    request_items: list[dict[str, Any]] = Field(default_factory=list, repr=False)
 
     def __str__(self) -> str:
         return self.output
@@ -89,6 +100,7 @@ class Agent:
         "_tools",
         "_max_iterations",
         "_max_tool_calls",
+        "_context",
     )
 
     def __init__(
@@ -101,6 +113,7 @@ class Agent:
         tools: Sequence[Tool] | None = None,
         max_iterations: int = 8,
         max_tool_calls: int = 32,
+        context: ContextPolicy | None = None,
     ) -> None:
         if not isinstance(llm, LLM):
             raise AgentConfigurationError("llm must be an LLM instance.")
@@ -128,6 +141,9 @@ class Agent:
         self._tools = selected
         self._max_iterations = _positive_limit(max_iterations, "max_iterations")
         self._max_tool_calls = _positive_limit(max_tool_calls, "max_tool_calls")
+        if context is not None and not isinstance(context, ContextPolicy):
+            raise AgentConfigurationError("context must be a ContextPolicy.")
+        self._context = context
         parts = [f"You are {role}.", f"Your goal: {goal}"]
         if persona is not None:
             parts.append(f"Persona: {persona}")
@@ -167,6 +183,168 @@ class Agent:
     @property
     def max_tool_calls(self) -> int:
         return self._max_tool_calls
+
+    @property
+    def context(self) -> ContextPolicy | None:
+        return self._context
+
+    def _prompt_digest(self) -> str:
+        return hashlib.sha256(self._system_prompt.encode("utf-8")).hexdigest()
+
+    def _history(self, conversation: Conversation | None) -> list[dict[str, Any]]:
+        if conversation is None:
+            return []
+        if not isinstance(conversation, Conversation):
+            raise AgentConfigurationError("conversation must be a Conversation.")
+        if conversation.model is not None and (
+            conversation.model != self._llm.model
+            or conversation._prompt_digest != self._prompt_digest()
+        ):
+            raise AgentConfigurationError("Conversation belongs to another agent configuration.")
+        return list(conversation.items)
+
+    @staticmethod
+    def _with_history(run_messages: list[Message], history: list[dict[str, Any]]) -> list[Message]:
+        if not history:
+            return run_messages
+        carrier = Message(role="assistant", content="", response_items=deepcopy(history))
+        return [run_messages[0], carrier, *run_messages[1:]]
+
+    def _new_conversation(
+        self, request_items: list[dict[str, Any]], response: LLMResponse
+    ) -> Conversation:
+        return Conversation._from_items(
+            deepcopy(request_items[1:]) + deepcopy(response.output_items),
+            self._llm.model,
+            self._prompt_digest(),
+        )
+
+    def _compaction_event(self, before: int, after: int, old: int, new: int) -> CompactionEvent:
+        event = CompactionEvent(before, after, old, new)
+        logging.getLogger("legion").debug(
+            "Conversation compacted",
+            extra={
+                "model": self._llm._safe_model(),
+                "input_tokens_before": before,
+                "input_tokens_after": after,
+                "items_before": old,
+                "items_after": new,
+            },
+        )
+        return event
+
+    def _preflight_context(
+        self,
+        run_messages: list[Message],
+        history: list[dict[str, Any]],
+        counts: list[int],
+        events: list[CompactionEvent],
+    ) -> list[dict[str, Any]]:
+        policy = self._context
+        if policy is None:
+            return history
+        budget = policy.max_context_tokens - policy.output_reserve
+        messages = self._with_history(run_messages, history)
+        before = self._llm.count_input_tokens(messages, tools=self._tools or None)
+        counts.append(before)
+        threshold = max(1, floor(budget * policy.compact_at_ratio))
+        if before >= threshold and history:
+            history_count = self._llm.count_input_tokens(
+                [run_messages[0], self._with_history(run_messages, history)[1]],
+                tools=self._tools or None,
+            )
+            if history_count > policy.max_context_tokens:
+                raise ContextBudgetExceededError(history_count, policy.max_context_tokens)
+            compacted = self._llm._compact_items(history)
+            Conversation._from_items(compacted, self._llm.model, self._prompt_digest())
+            after = self._llm.count_input_tokens(
+                self._with_history(run_messages, compacted), tools=self._tools or None
+            )
+            counts.append(after)
+            events.append(self._compaction_event(before, after, len(history), len(compacted)))
+            history = compacted
+            before = after
+        if before > budget:
+            raise ContextBudgetExceededError(before, budget)
+        return history
+
+    async def _apreflight_context(
+        self,
+        run_messages: list[Message],
+        history: list[dict[str, Any]],
+        counts: list[int],
+        events: list[CompactionEvent],
+    ) -> list[dict[str, Any]]:
+        policy = self._context
+        if policy is None:
+            return history
+        budget = policy.max_context_tokens - policy.output_reserve
+        before = await self._llm.acount_input_tokens(
+            self._with_history(run_messages, history), tools=self._tools or None
+        )
+        counts.append(before)
+        threshold = max(1, floor(budget * policy.compact_at_ratio))
+        if before >= threshold and history:
+            history_count = await self._llm.acount_input_tokens(
+                [run_messages[0], self._with_history(run_messages, history)[1]],
+                tools=self._tools or None,
+            )
+            if history_count > policy.max_context_tokens:
+                raise ContextBudgetExceededError(history_count, policy.max_context_tokens)
+            compacted = await self._llm._acompact_items(history)
+            Conversation._from_items(compacted, self._llm.model, self._prompt_digest())
+            after = await self._llm.acount_input_tokens(
+                self._with_history(run_messages, compacted), tools=self._tools or None
+            )
+            counts.append(after)
+            events.append(self._compaction_event(before, after, len(history), len(compacted)))
+            history = compacted
+            before = after
+        if before > budget:
+            raise ContextBudgetExceededError(before, budget)
+        return history
+
+    def compact(self, conversation: Conversation) -> CompactionResult:
+        history = self._history(conversation)
+        if self._context is None or not history:
+            raise AgentConfigurationError(
+                "Compaction requires a bound, nonempty conversation and policy."
+            )
+        system = Message(role="system", content=self._system_prompt)
+        before = self._llm.count_input_tokens(
+            self._with_history([system], history), tools=self._tools or None
+        )
+        if before > self._context.max_context_tokens:
+            raise ContextBudgetExceededError(before, self._context.max_context_tokens)
+        new_items = self._llm._compact_items(history)
+        result = Conversation._from_items(new_items, self._llm.model, self._prompt_digest())
+        after = self._llm.count_input_tokens(
+            self._with_history([system], new_items), tools=self._tools or None
+        )
+        return CompactionResult(
+            result, self._compaction_event(before, after, len(history), len(new_items))
+        )
+
+    async def acompact(self, conversation: Conversation) -> CompactionResult:
+        history = self._history(conversation)
+        if self._context is None or not history:
+            raise AgentConfigurationError(
+                "Compaction requires a bound, nonempty conversation and policy."
+            )
+        system = Message(role="system", content=self._system_prompt)
+        before = await self._llm.acount_input_tokens(
+            self._with_history([system], history), tools=self._tools or None
+        )
+        if before > self._context.max_context_tokens:
+            raise ContextBudgetExceededError(before, self._context.max_context_tokens)
+        new_items = await self._llm._acompact_items(history)
+        result = Conversation._from_items(new_items, self._llm.model, self._prompt_digest())
+        after = await self._llm.acount_input_tokens(
+            self._with_history([system], new_items), tools=self._tools or None
+        )
+        return CompactionResult(
+            result, self._compaction_event(before, after, len(history), len(new_items))
+        )
 
     def _start(
         self, input: str, async_mode: bool, max_iterations: int | None, max_tool_calls: int | None
@@ -216,8 +394,16 @@ class Agent:
         return prepared
 
     def _result(
-        self, response: LLMResponse, snapshot: list[Message], usage: Usage, steps: list[Step]
+        self,
+        response: LLMResponse,
+        snapshot: list[Message],
+        usage: Usage,
+        steps: list[Step],
+        conversation: Conversation | None = None,
+        compactions: list[CompactionEvent] | None = None,
+        input_token_counts: list[int] | None = None,
     ) -> AgentResult:
+        request_items = encode_messages(snapshot)
         return AgentResult(
             output=response.content,
             response=response,
@@ -225,34 +411,54 @@ class Agent:
             usage=usage,
             iterations=len(steps),
             steps=steps,
+            conversation=(
+                self._new_conversation(request_items, response)
+                if conversation is not None
+                else None
+            ),
+            compactions=list(compactions or []),
+            input_token_counts=list(input_token_counts or []),
+            request_items=deepcopy(request_items),
         )
 
     def run(
-        self, input: str, *, max_iterations: int | None = None, max_tool_calls: int | None = None
+        self,
+        input: str,
+        *,
+        conversation: Conversation | None = None,
+        max_iterations: int | None = None,
+        max_tool_calls: int | None = None,
     ) -> AgentResult:
-        messages, request_limit, tool_limit = self._start(
+        history = self._history(conversation)
+        run_messages, request_limit, tool_limit = self._start(
             input, False, max_iterations, max_tool_calls
         )
         usage = Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         steps: list[Step] = []
+        counts: list[int] = []
+        events: list[CompactionEvent] = []
         executed = 0
         while True:
+            history = self._preflight_context(run_messages, history, counts, events)
+            messages = self._with_history(run_messages, history)
             snapshot = [message.model_copy(deep=True) for message in messages]
             response = self._llm.complete(snapshot, tools=self._tools or None)
             usage = _sum_usage(usage, response.usage)
             step = Step(response=response, tool_executions=[])
             steps.append(step)
             if response.finish_reason == "stop" and not response.tool_calls:
-                return self._result(response, snapshot, usage, steps)
+                return self._result(response, snapshot, usage, steps, conversation, events, counts)
             if response.finish_reason != "tool_calls" or not response.tool_calls or not self._tools:
                 raise AgentError("Agent did not produce a complete response.", response=response)
-            partial = self._result(response, snapshot, usage, steps)
+            partial = self._result(
+                response, snapshot, usage, steps, compactions=events, input_token_counts=counts
+            )
             if len(steps) >= request_limit:
                 raise MaxIterationsError(partial)
             if executed + len(response.tool_calls) > tool_limit:
                 raise MaxToolCallsError(partial)
             prepared = self._preflight(response)
-            messages.append(
+            run_messages.append(
                 Message(
                     role="assistant",
                     content=response.content,
@@ -275,35 +481,47 @@ class Agent:
                         duration=time.monotonic() - started,
                     )
                 )
-                messages.append(Message(role="tool", tool_call_id=call.id, content=output))
+                run_messages.append(Message(role="tool", tool_call_id=call.id, content=output))
                 executed += 1
 
     async def arun(
-        self, input: str, *, max_iterations: int | None = None, max_tool_calls: int | None = None
+        self,
+        input: str,
+        *,
+        conversation: Conversation | None = None,
+        max_iterations: int | None = None,
+        max_tool_calls: int | None = None,
     ) -> AgentResult:
-        messages, request_limit, tool_limit = self._start(
+        history = self._history(conversation)
+        run_messages, request_limit, tool_limit = self._start(
             input, True, max_iterations, max_tool_calls
         )
         usage = Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         steps: list[Step] = []
+        counts: list[int] = []
+        events: list[CompactionEvent] = []
         executed = 0
         while True:
+            history = await self._apreflight_context(run_messages, history, counts, events)
+            messages = self._with_history(run_messages, history)
             snapshot = [message.model_copy(deep=True) for message in messages]
             response = await self._llm.acomplete(snapshot, tools=self._tools or None)
             usage = _sum_usage(usage, response.usage)
             step = Step(response=response, tool_executions=[])
             steps.append(step)
             if response.finish_reason == "stop" and not response.tool_calls:
-                return self._result(response, snapshot, usage, steps)
+                return self._result(response, snapshot, usage, steps, conversation, events, counts)
             if response.finish_reason != "tool_calls" or not response.tool_calls or not self._tools:
                 raise AgentError("Agent did not produce a complete response.", response=response)
-            partial = self._result(response, snapshot, usage, steps)
+            partial = self._result(
+                response, snapshot, usage, steps, compactions=events, input_token_counts=counts
+            )
             if len(steps) >= request_limit:
                 raise MaxIterationsError(partial)
             if executed + len(response.tool_calls) > tool_limit:
                 raise MaxToolCallsError(partial)
             prepared = self._preflight(response)
-            messages.append(
+            run_messages.append(
                 Message(
                     role="assistant",
                     content=response.content,
@@ -326,5 +544,5 @@ class Agent:
                         duration=time.monotonic() - started,
                     )
                 )
-                messages.append(Message(role="tool", tool_call_id=call.id, content=output))
+                run_messages.append(Message(role="tool", tool_call_id=call.id, content=output))
                 executed += 1

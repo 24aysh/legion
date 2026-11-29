@@ -63,6 +63,18 @@ class AgentConfigurationError(AgentError):
     """Invalid agent configuration."""
 
 
+class ContextBudgetExceededError(AgentError):
+    """The next request exceeds the caller's context budget."""
+
+    input_tokens: int
+    budget: int
+
+    def __init__(self, input_tokens: int, budget: int) -> None:
+        super().__init__("Context budget exceeded.")
+        self.input_tokens = input_tokens
+        self.budget = budget
+
+
 class ToolDefinitionError(LegionError):
     """Invalid tool declaration."""
 

@@ -8,7 +8,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "3.0.0"
+    assert version("legion-sdk") == "4.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -40,6 +40,11 @@ def main() -> None:
         "LLMConnectionError",
         "BadRequestError",
         "ContextLengthExceededError",
+        "Conversation",
+        "ContextPolicy",
+        "CompactionEvent",
+        "CompactionResult",
+        "ContextBudgetExceededError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -50,7 +55,9 @@ def main() -> None:
         usage=None,
         output=[
             SimpleNamespace(
-                type="message", content=[SimpleNamespace(type="output_text", text="hello")]
+                type="message",
+                role="assistant",
+                content=[SimpleNamespace(type="output_text", text="hello")],
             )
         ],
     )
@@ -66,6 +73,9 @@ def main() -> None:
     assert agent_result.output == "hello"
     assert agent_result.messages[0].role == "system"
     assert agent_result.messages[1] == legion.Message(role="user", content="hi")
+    continued = agent.run("again", conversation=legion.Conversation())
+    assert continued.conversation is not None
+    assert continued.conversation.items[0]["content"] == "again"
 
     @legion.tool
     def add(a: int, b: int) -> int:

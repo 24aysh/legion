@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "legion-sdk"
-version = "3.0.0"
-description = "A typed OpenAI agent SDK with bounded function-tool execution."
+version = "4.0.0"
+description = "A typed OpenAI agent SDK with bounded tools and caller-owned context."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["openai>=2.0.0,<3", "pydantic>=2.11.0,<3"]
+dependencies = ["openai>=2.54.0,<3", "pydantic>=2.11.0,<3"]
 
 [dependency-groups]
 dev = ["build>=1.2", "httpx>=0.28", "mypy>=1.15", "pytest>=8.3", "pytest-asyncio>=0.25", "pytest-socket>=0.7", "ruff>=0.11"]
