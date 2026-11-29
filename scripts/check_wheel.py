@@ -8,7 +8,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "5.0.0"
+    assert version("legion-sdk") == "5.1.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -53,6 +53,15 @@ def main() -> None:
         "OrchestrationConfigurationError",
         "OrchestrationInputError",
         "TaskExecutionError",
+        "HierarchicalTask",
+        "HierarchicalLegion",
+        "DelegationAttempt",
+        "HierarchicalTaskResult",
+        "HierarchicalResult",
+        "HierarchyError",
+        "HierarchyConfigurationError",
+        "HierarchyLimitError",
+        "HierarchyTaskError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -114,6 +123,43 @@ def main() -> None:
         tasks=[legion.Task(description="Answer", expected_output="Text", agent=agent)]
     )
     assert workflow.run("hi").output == "hello"
+    assert legion.HierarchicalTask(description="Answer", expected_output="Text").name is None
+
+    def manager_response(text: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id="manager",
+            model="wheel",
+            status="completed",
+            usage=None,
+            output=[
+                SimpleNamespace(
+                    type="message",
+                    role="assistant",
+                    content=[SimpleNamespace(type="output_text", text=text)],
+                )
+            ],
+        )
+
+    decisions = iter(
+        (
+            manager_response(
+                '{"action":"assign","task":"task_1","worker":"worker","instruction":"Answer"}'
+            ),
+            manager_response('{"action":"accept"}'),
+        )
+    )
+    manager_client = SimpleNamespace(
+        responses=SimpleNamespace(create=lambda **kwargs: next(decisions))
+    )
+    manager = legion.Agent(
+        llm=legion.LLM("wheel", client=manager_client), role="Manager", goal="Coordinate"
+    )
+    hierarchy = legion.HierarchicalLegion(
+        tasks=[legion.HierarchicalTask(description="Answer", expected_output="Text")],
+        manager=manager,
+        workers={"worker": agent},
+    )
+    assert hierarchy.run("hi").output == "hello"
     print("Installed wheel: exports, typing marker, completion, agent and orchestration passed")
 
 
