@@ -8,7 +8,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "5.1.0"
+    assert version("legion-sdk") == "5.2.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -62,6 +62,12 @@ def main() -> None:
         "HierarchyConfigurationError",
         "HierarchyLimitError",
         "HierarchyTaskError",
+        "ParallelLegion",
+        "ParallelResult",
+        "ParallelPartialResult",
+        "ParallelConfigurationError",
+        "ParallelTaskError",
+        "ParallelMergerError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -123,6 +129,20 @@ def main() -> None:
         tasks=[legion.Task(description="Answer", expected_output="Text", agent=agent)]
     )
     assert workflow.run("hi").output == "hello"
+    parallel = legion.ParallelLegion(
+        tasks=[
+            legion.Task(description="First", expected_output="Text", agent=agent),
+            legion.Task(
+                description="Second",
+                expected_output="Text",
+                agent=legion.Agent(
+                    llm=legion.LLM("wheel", client=client), role="Second", goal="Help"
+                ),
+            ),
+        ],
+        merger=agent,
+    )
+    assert parallel.run("hi").output == "hello"
     assert legion.HierarchicalTask(description="Answer", expected_output="Text").name is None
 
     def manager_response(text: str) -> SimpleNamespace:
