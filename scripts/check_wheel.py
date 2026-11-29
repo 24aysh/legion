@@ -8,7 +8,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "4.0.0"
+    assert version("legion-sdk") == "5.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -45,6 +45,14 @@ def main() -> None:
         "CompactionEvent",
         "CompactionResult",
         "ContextBudgetExceededError",
+        "Task",
+        "Legion",
+        "TaskResult",
+        "LegionResult",
+        "OrchestrationError",
+        "OrchestrationConfigurationError",
+        "OrchestrationInputError",
+        "TaskExecutionError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -102,7 +110,11 @@ def main() -> None:
     ).run("2+3")
     assert tool_result.output == "hello" and tool_result.iterations == 2
     assert tool_result.steps[0].tool_executions[0].output == "5"
-    print("Installed wheel: exports, typing marker, completion and tool agent passed")
+    workflow = legion.Legion(
+        tasks=[legion.Task(description="Answer", expected_output="Text", agent=agent)]
+    )
+    assert workflow.run("hi").output == "hello"
+    print("Installed wheel: exports, typing marker, completion, agent and orchestration passed")
 
 
 if __name__ == "__main__":
