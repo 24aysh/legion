@@ -11,28 +11,33 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
-def reply(content: str | None, reason: str, calls: list[object] | None = None) -> object:
+def reply(content: str | None, calls: list[object] | None = None) -> object:
+    output = list(calls or [])
+    if content is not None:
+        output.append(
+            SimpleNamespace(
+                type="message", content=[SimpleNamespace(type="output_text", text=content)]
+            )
+        )
     return SimpleNamespace(
         id="example",
         model="scripted-model",
-        usage=SimpleNamespace(prompt_tokens=2, completion_tokens=3, total_tokens=5),
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(content=content, tool_calls=calls), finish_reason=reason
-            )
-        ],
+        status="completed",
+        usage=SimpleNamespace(input_tokens=2, output_tokens=3, total_tokens=5),
+        output=output,
     )
 
 
 class ScriptedClient:
     def __init__(self) -> None:
         call = SimpleNamespace(
-            id="call-1",
-            type="function",
-            function=SimpleNamespace(name="add", arguments='{"a":17,"b":25}'),
+            type="function_call",
+            call_id="call-1",
+            name="add",
+            arguments='{"a":17,"b":25}',
         )
-        self._replies = [reply(None, "tool_calls", [call]), reply("42", "stop")]
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+        self._replies = [reply(None, [call]), reply("42")]
+        self.responses = SimpleNamespace(create=self.create)
 
     def create(self, **kwargs: object) -> object:
         return self._replies.pop(0)

@@ -1,6 +1,6 @@
 # Legion
 
-Legion v3.0 is a typed Python SDK for OpenAI **Chat Completions** and bounded tool-using agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v3.0 is a typed Python SDK for the OpenAI **Responses API** and bounded tool-using agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -18,7 +18,7 @@ The example makes one billable request and prints the normalized response. The a
 ```python
 from legion import LLM, Message
 
-llm = LLM("gpt-4o-mini", max_tokens=32, timeout=30)
+llm = LLM("gpt-6-luna", max_tokens=128, timeout=30)
 result = llm.complete([Message(role="user", content="Say hi.")])
 print(result.content)
 print(result.usage.total_tokens)
@@ -32,7 +32,7 @@ For native async I/O, call from an async application:
 from legion import LLM, Message
 
 async def say_hi() -> str:
-    llm = LLM("gpt-4o-mini", max_tokens=32, timeout=30)
+    llm = LLM("gpt-6-luna", max_tokens=128, timeout=30)
     result = await llm.acomplete([Message(role="user", content="Say hi.")])
     return result.content
 ```
@@ -45,7 +45,7 @@ An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonb
 from legion import Agent, LLM
 
 agent = Agent(
-    llm=LLM("gpt-4o-mini", max_tokens=80),
+    llm=LLM("gpt-6-luna", max_tokens=128),
     role="Research analyst",
     goal="Explain technical subjects clearly",
     persona="Be concise and direct",
@@ -68,7 +68,7 @@ Only a response with `finish_reason="stop"` is a completed agent result. `length
 
 ## Tools and bounded runs
 
-Decorate typed, documented functions with `@tool` and pass them explicitly to an agent. A tool's parameter schema is sent through OpenAI Chat Completions. Legion validates model arguments before executing an entire batch, runs tools in the model's order, and sends each result back under its call ID. Tool failures stop the run and never trigger a retry.
+Decorate typed, documented functions with `@tool` and pass them explicitly to an agent. A tool's parameter schema is sent through the OpenAI Responses API. Legion validates model arguments before executing an entire batch, runs tools in the model's order, and sends each result back under its call ID. Tool failures stop the run and never trigger a retry.
 
 ```python
 from legion import Agent, LLM, tool
@@ -78,7 +78,7 @@ def add(a: int, b: int) -> int:
     """Add two integers."""
     return a + b
 
-agent = Agent(llm=LLM("gpt-4o-mini"), role="Calculator", goal="Answer sums", tools=[add])
+agent = Agent(llm=LLM("gpt-6-luna", max_tokens=128), role="Calculator", goal="Answer sums", tools=[add])
 result = agent.run("What is 17 plus 25?")
 print(result.output, result.iterations, result.usage.total_tokens)
 ```
@@ -89,7 +89,7 @@ This live example lets the model choose whether to call the tool. To see a guara
 
 - Accept a nonempty sequence of text `Message` objects or dictionaries. Roles: `system`, `user`, `assistant`, `tool`; tool messages require a call ID and assistant tool calls carry structured IDs, names, and raw JSON arguments. Validation runs before requests. Calls do not retain history.
 - Constructor settings: required `model`; optional `temperature`, `max_tokens`, `top_p`, `stop`, `seed`, `timeout`, credentials, `base_url`, and client injection. Per-call settings win; overriding with `None` removes a setting. Top-level `None` is omitted.
-- `max_tokens` maps to `max_completion_tokens`. You may use the canonical name instead; setting both is an error. Model-specific capabilities/ranges are checked by OpenAI.
+- `max_tokens` maps to `max_output_tokens`. You may use the canonical name instead; setting both is an error. `stop`, `seed`, `n`, and `max_completion_tokens` are rejected. Model-specific capabilities/ranges are checked by OpenAI.
 - SDK-supported extras such as `user=` pass through. Unsupported keywords fail clearly; passthrough is provider-specific. Function tools are supported per call; streaming, JSON mode, multimodal input and multiple choices are rejected. Transport settings cannot be overridden per call. `extra_body` extension fields cannot replace Legion's message/configuration controls or enable excluded capabilities.
 - `timeout` is an SDK transport timeout, not an end-to-end deadline. Omitted timeout uses the SDK default. Owned clients use `max_retries=0`; Legion adds no retries.
 - Responses contain `content`, `finish_reason`, structured `tool_calls`, `usage`, reported `model`/`id`, and the identical SDK response in `raw`. Reasons: `stop`, `length`, `content_filter`, `tool_calls`, `other`. Null text becomes `""`; absent usage becomes zero counts. Zeros can mean unavailable usage. Refusal may yield empty text; inspect `raw` when needed. Malformed responses raise `LLMError`.
@@ -97,7 +97,7 @@ This live example lets the model choose whether to call the tool. To see a guara
 
 ## Clients and ownership
 
-`client=` accepts a sync OpenAI-compatible object with `chat.completions.create`; `async_client=` accepts its native async equivalent. Borrowed clients need no Legion credential, are never closed/modified, and retain their own auth, base URL and retry policy. The zero-retry promise applies only to owned clients. With one client injected, using the other path requires credentials. Explicit `timeout` still reaches an injected client's request method.
+`client=` accepts a sync OpenAI-compatible object with `responses.create`; `async_client=` accepts its native async equivalent. Borrowed clients need no Legion credential, are never closed/modified, and retain their own auth, base URL and retry policy. The zero-retry promise applies only to owned clients. With one client injected, using the other path requires credentials. Explicit `timeout` still reaches an injected client's request method. Legion sends `store=False` and carries response items explicitly between tool turns; it does not use server-side conversation state.
 
 Legion creates and closes a client within each non-injected call, including on failure/cancellation. This version does not pool connections across calls. Async cancellation propagates unchanged. `base_url=` configures owned clients only; other providers are not supported. The SDK's environment behavior for other transport defaults remains in effect.
 
@@ -108,10 +108,10 @@ from types import SimpleNamespace
 from legion import LLM, Message
 
 reply = SimpleNamespace(
-    id="example", model="example", usage=None,
-    choices=[SimpleNamespace(message=SimpleNamespace(content="hello"), finish_reason="stop")],
+    id="example", model="example", status="completed", usage=None,
+    output=[SimpleNamespace(type="message", content=[SimpleNamespace(type="output_text", text="hello")])],
 )
-client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
+client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kw: reply))
 result = LLM("example", client=client).complete([Message(role="user", content="hi")])
 assert result.content == "hello"
 ```
@@ -157,7 +157,7 @@ uv run ruff format --check src tests examples scripts
 uv run python -m build --installer uv
 ```
 
-Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24, B1–B19, and C1–C28 correspond to the [v1.0](specs/v1.0-llm-wrapper.md), [v2.0](specs/v2.0-single-agent.md), and [v3.0](specs/v3.0-autonomous-agent.md) specs.
+Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24, B1–B19, and C1–C28 correspond to the [v1.0](specs/v1.0-llm-wrapper.md), [v2.0](specs/v2.0-single-agent.md), and [v3.0](specs/v3.0-autonomous-agent.md) specs, amended by the [Responses API migration](specs/responses-api-migration.md).
 
 All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See the [v1.0 verification](specs/v1.0-verification.md), [v2.0 verification](specs/v2.0-verification.md), and [v3.0 verification](specs/v3.0-verification.md) for checks actually run.
 
