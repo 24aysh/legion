@@ -1,6 +1,6 @@
 # Legion
 
-Legion v2.0 is a typed Python SDK for OpenAI **Chat Completions** and one-shot agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v3.0 is a typed Python SDK for OpenAI **Chat Completions** and bounded tool-using agents. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -39,7 +39,7 @@ async def say_hi() -> str:
 
 ## Single agents
 
-An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonblank persona. These values are read-only. It builds a deterministic system prompt and sends that plus one user input to the LLM. Each `run` or `arun` makes exactly one completion request. Runs do not share conversation history.
+An agent takes an existing `LLM`, a nonblank role and goal, and an optional nonblank persona. These values are read-only. It builds a deterministic system prompt and sends that plus one user input to the LLM. Without tools, each `run` or `arun` makes exactly one completion request. Runs do not share conversation history.
 
 ```python
 from legion import Agent, LLM
@@ -64,16 +64,35 @@ async def explain(agent: Agent) -> str:
     return result.output
 ```
 
-Only a response with `finish_reason="stop"` is a completed agent result. `length`, `content_filter` and `other` raise `AgentError` with the normalized response in `error.response`. Empty text with `stop` is returned as empty text. The agent does not retry or call tools. Invalid agent configuration raises `AgentConfigurationError`, invalid run input raises `InvalidMessageError`, and LLM errors propagate unchanged.
+Only a response with `finish_reason="stop"` is a completed agent result. `length`, `content_filter` and `other` raise `AgentError` with the normalized response in `error.response`. Empty text with `stop` is returned as empty text. Invalid agent configuration raises `AgentConfigurationError`, invalid run input raises `InvalidMessageError`, and LLM errors propagate unchanged.
+
+## Tools and bounded runs
+
+Decorate typed, documented functions with `@tool` and pass them explicitly to an agent. A tool's parameter schema is sent through OpenAI Chat Completions. Legion validates model arguments before executing an entire batch, runs tools in the model's order, and sends each result back under its call ID. Tool failures stop the run and never trigger a retry.
+
+```python
+from legion import Agent, LLM, tool
+
+@tool
+def add(a: int, b: int) -> int:
+    """Add two integers."""
+    return a + b
+
+agent = Agent(llm=LLM("gpt-4o-mini"), role="Calculator", goal="Answer sums", tools=[add])
+result = agent.run("What is 17 plus 25?")
+print(result.output, result.iterations, result.usage.total_tokens)
+```
+
+This live example lets the model choose whether to call the tool. To see a guaranteed tool call without a key or network, run `uv run python examples/tool_agent.py`. `run` accepts synchronous tools; `arun` accepts asynchronous tools. Mixed tool sets and incompatible run methods fail before an LLM request. The defaults are 8 LLM requests and 32 tool calls per run; constructor settings and per-run `max_iterations=` / `max_tool_calls=` can change them. A limit error exposes a partial result through `.result`. `AgentResult.response` is the final model response, `.messages` is the final request transcript, `.usage` sums model usage across requests, and `.steps` records each model response and successful tool execution. These fields can contain sensitive content when accessed or serialized.
 
 ## Contract
 
-- Accept a nonempty sequence of `Message` objects or dictionaries with exactly `role` and `content`. Roles: `system`, `user`, `assistant`; content is strictly text, including empty strings. Validation runs before requests. Calls do not retain history.
+- Accept a nonempty sequence of text `Message` objects or dictionaries. Roles: `system`, `user`, `assistant`, `tool`; tool messages require a call ID and assistant tool calls carry structured IDs, names, and raw JSON arguments. Validation runs before requests. Calls do not retain history.
 - Constructor settings: required `model`; optional `temperature`, `max_tokens`, `top_p`, `stop`, `seed`, `timeout`, credentials, `base_url`, and client injection. Per-call settings win; overriding with `None` removes a setting. Top-level `None` is omitted.
 - `max_tokens` maps to `max_completion_tokens`. You may use the canonical name instead; setting both is an error. Model-specific capabilities/ranges are checked by OpenAI.
-- SDK-supported extras such as `user=` pass through. Unsupported keywords fail clearly; passthrough is provider-specific. Streaming, tools, JSON mode, multimodal input and multiple choices are rejected. Transport settings cannot be overridden per call. `extra_body` extension fields are allowed, but cannot replace Legion's message/configuration controls or enable excluded capabilities.
+- SDK-supported extras such as `user=` pass through. Unsupported keywords fail clearly; passthrough is provider-specific. Function tools are supported per call; streaming, JSON mode, multimodal input and multiple choices are rejected. Transport settings cannot be overridden per call. `extra_body` extension fields cannot replace Legion's message/configuration controls or enable excluded capabilities.
 - `timeout` is an SDK transport timeout, not an end-to-end deadline. Omitted timeout uses the SDK default. Owned clients use `max_retries=0`; Legion adds no retries.
-- Responses contain `content`, `finish_reason`, `usage`, reported `model`/`id`, and the identical SDK response in `raw`. Reasons: `stop`, `length`, `content_filter`, `other`. Null text becomes `""`; absent usage becomes zero counts. Zeros can mean unavailable usage. Refusal may yield empty text; inspect `raw` when needed. Malformed responses raise `LLMError`.
+- Responses contain `content`, `finish_reason`, structured `tool_calls`, `usage`, reported `model`/`id`, and the identical SDK response in `raw`. Reasons: `stop`, `length`, `content_filter`, `tool_calls`, `other`. Null text becomes `""`; absent usage becomes zero counts. Zeros can mean unavailable usage. Refusal may yield empty text; inspect `raw` when needed. Malformed responses raise `LLMError`.
 - `raw` is excluded from repr and normal Pydantic serialization. `result.model_dump()` / `model_dump_json()` return normalized fields only.
 
 ## Clients and ownership
@@ -113,6 +132,11 @@ LLMError
     ContextLengthExceededError
 AgentError (incomplete agent response; exposes response)
   AgentConfigurationError
+  ToolCallError
+  ToolExecutionError
+  MaxIterationsError
+  MaxToolCallsError
+ToolDefinitionError
 ```
 
 Other provider API failures, including 5xx, raise `LLMError`. SDK exceptions are preserved as `__cause__`. Invalid `Message(...)` construction raises Pydantic `ValidationError`; invalid messages passed to completion raise `InvalidMessageError`.
@@ -133,15 +157,15 @@ uv run ruff format --check src tests examples scripts
 uv run python -m build --installer uv
 ```
 
-Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24 correspond to [the v1.0 spec](specs/v1.0-llm-wrapper.md); B1–B19 correspond to [the v2.0 spec](specs/v2.0-single-agent.md).
+Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24, B1–B19, and C1–C28 correspond to the [v1.0](specs/v1.0-llm-wrapper.md), [v2.0](specs/v2.0-single-agent.md), and [v3.0](specs/v3.0-autonomous-agent.md) specs.
 
-All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See the [v1.0 verification](specs/v1.0-verification.md) and [v2.0 verification](specs/v2.0-verification.md) for checks actually run.
+All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See the [v1.0 verification](specs/v1.0-verification.md), [v2.0 verification](specs/v2.0-verification.md), and [v3.0 verification](specs/v3.0-verification.md) for checks actually run.
 
 ## GitHub Actions setup
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs when pull requests are opened, reopened or updated, and on manual dispatch. Normal branch pushes without an open pull request do not trigger CI. It tests Python 3.10/3.14 with locked dependencies and runtime lower bounds on 3.10, checks typing/lint/formatting, builds wheel + source archives, verifies the installed wheel outside the checkout, and uploads `legion-sdk-distributions`. It delivers packages as workflow artifacts; registry publication is a separate release decision.
 
-1. Push a feature branch, such as `legion/v2.0`, to GitHub. The branch should include `uv.lock` and the workflow.
+1. Push a feature branch, such as `legion/v3.0`, to GitHub. The branch should include `uv.lock` and the workflow.
 2. In **Settings → Actions → General**, allow checkout, setup-uv and upload-artifact (subject to organization policy). Only read access to repository contents is needed. Offline CI requires no secrets.
 3. Open a pull request from a feature branch into your default branch. In **Actions → CI** or the PR's **Checks** tab, verify that all three test jobs and the package job pass. Later commits to that open PR rerun CI; ordinary pushes without a PR do not.
 4. After the first run, optionally add a branch ruleset under **Settings → Rules → Rulesets** targeting the default branch. Require the three `Tests (...)` checks and `Build and verify package` before merging; select actual names shown by GitHub. Availability depends on your plan/policy.

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "legion-sdk"
-version = "2.0.0"
-description = "A typed OpenAI LLM wrapper and one-shot agent SDK for Python."
+version = "3.0.0"
+description = "A typed OpenAI agent SDK with bounded function-tool execution."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["openai>=2.0.0,<3", "pydantic>=2.11.0,<3"]
