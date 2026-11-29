@@ -8,7 +8,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "5.2.0"
+    assert version("legion-sdk") == "5.3.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -68,6 +68,14 @@ def main() -> None:
         "ParallelConfigurationError",
         "ParallelTaskError",
         "ParallelMergerError",
+        "EvaluatorOptimizer",
+        "OptimizationRound",
+        "OptimizationResult",
+        "OptimizationPartialResult",
+        "OptimizationConfigurationError",
+        "OptimizationExecutionError",
+        "OptimizationProtocolError",
+        "OptimizationLimitError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()
@@ -143,6 +151,30 @@ def main() -> None:
         merger=agent,
     )
     assert parallel.run("hi").output == "hello"
+    verdict = SimpleNamespace(
+        id="verdict",
+        model="wheel",
+        status="completed",
+        usage=None,
+        output=[
+            SimpleNamespace(
+                type="message",
+                role="assistant",
+                content=[
+                    SimpleNamespace(type="output_text", text='{"accepted":true,"feedback":""}')
+                ],
+            )
+        ],
+    )
+    critic_client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: verdict))
+    critic = legion.Agent(
+        llm=legion.LLM("wheel", client=critic_client), role="Critic", goal="Review"
+    )
+    optimizer = legion.EvaluatorOptimizer(
+        task=legion.Task(description="Answer", expected_output="Text", agent=agent),
+        critic=critic,
+    )
+    assert optimizer.run("hi").output == "hello"
     assert legion.HierarchicalTask(description="Answer", expected_output="Text").name is None
 
     def manager_response(text: str) -> SimpleNamespace:
