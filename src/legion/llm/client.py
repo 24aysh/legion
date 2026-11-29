@@ -5,11 +5,11 @@ import os
 import time
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 import openai
 
-from legion.exceptions import ConfigurationError
+from legion.exceptions import ConfigurationError, LLMError
 from legion.tools import Tool
 
 from ._openai import (
@@ -65,6 +65,13 @@ class LLM:
 
     def __repr__(self) -> str:
         return "LLM()"
+
+    @property
+    def model(self) -> str:
+        return str(self._options["model"])
+
+    def _safe_model(self) -> str:
+        return self.model.replace(self._api_key, "[REDACTED]") if self._api_key else self.model
 
     def _request(
         self, messages: Sequence[Message | dict[str, Any]], overrides: dict[str, Any]
@@ -169,3 +176,123 @@ class LLM:
                 "usage": result.usage.model_dump(),
             },
         )
+
+    def _count_request(
+        self, messages: Sequence[Message | dict[str, Any]], tools: Sequence[Tool] | None
+    ) -> dict[str, Any]:
+        request = {"model": self.model, "input": encode_messages(messages)}
+        request.update(self._tool_request(tools))
+        return request
+
+    @staticmethod
+    def _checked_count(response: Any) -> int:
+        count = getattr(response, "input_tokens", None)
+        if type(count) is not int or count < 0:
+            raise LLMError("Invalid provider token count.")
+        return count
+
+    @staticmethod
+    def _checked_compaction(response: Any) -> list[dict[str, Any]]:
+        output = getattr(response, "output", None)
+        if not isinstance(output, list) or not output:
+            raise LLMError("Invalid provider compaction response.")
+        items: list[dict[str, Any]] = []
+        for item in output:
+            if isinstance(item, dict):
+                data = deepcopy(item)
+            elif hasattr(item, "model_dump"):
+                data = item.model_dump(exclude_none=True)
+            else:
+                raise LLMError("Invalid provider compaction response.")
+            if not isinstance(data, dict) or data.get("role") in ("system", "developer"):
+                raise LLMError("Invalid provider compaction response.")
+            items.append(data)
+        return items
+
+    def count_input_tokens(
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+    ) -> int:
+        request = self._count_request(messages, tools)
+        started = time.monotonic()
+        try:
+            if self._client is not None:
+                count = self._client.responses.input_tokens.count
+                check_keywords(count, request)
+                result = self._checked_count(count(**request))
+            else:
+                with openai.OpenAI(**self._client_options()) as client:
+                    count = client.responses.input_tokens.count
+                    check_keywords(count, request)
+                    result = self._checked_count(count(**request))
+        except openai.APIError as error:
+            raise translate_error(error) from error
+        logger.debug(
+            "Input tokens counted",
+            extra={
+                "model": self._safe_model(),
+                "input_tokens": result,
+                "latency": time.monotonic() - started,
+            },
+        )
+        return result
+
+    async def acount_input_tokens(
+        self,
+        messages: Sequence[Message | dict[str, Any]],
+        *,
+        tools: Sequence[Tool] | None = None,
+    ) -> int:
+        request = self._count_request(messages, tools)
+        started = time.monotonic()
+        try:
+            if self._async_client is not None:
+                count = self._async_client.responses.input_tokens.count
+                check_keywords(count, request)
+                result = self._checked_count(await count(**request))
+            else:
+                async with openai.AsyncOpenAI(**self._client_options()) as client:
+                    count = client.responses.input_tokens.count
+                    check_keywords(count, request)
+                    result = self._checked_count(await count(**request))
+        except openai.APIError as error:
+            raise translate_error(error) from error
+        logger.debug(
+            "Input tokens counted",
+            extra={
+                "model": self._safe_model(),
+                "input_tokens": result,
+                "latency": time.monotonic() - started,
+            },
+        )
+        return result
+
+    def _compact_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        request = {"model": self.model, "input": deepcopy(items)}
+        try:
+            if self._client is not None:
+                compact = self._client.responses.compact
+                check_keywords(compact, request)
+                return self._checked_compaction(compact(**request))
+            with openai.OpenAI(**self._client_options()) as client:
+                compact = cast(Any, client.responses.compact)
+                check_keywords(compact, request)
+                return self._checked_compaction(compact(**request))
+        except openai.APIError as error:
+            raise translate_error(error) from error
+
+    async def _acompact_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        request = {"model": self.model, "input": deepcopy(items)}
+        try:
+            if self._async_client is not None:
+                compact = self._async_client.responses.compact
+                check_keywords(compact, request)
+                return self._checked_compaction(await compact(**request))
+            async with openai.AsyncOpenAI(**self._client_options()) as client:
+                compact = cast(Any, client.responses.compact)
+                check_keywords(compact, request)
+                return self._checked_compaction(await compact(**request))
+        except openai.APIError as error:
+            raise translate_error(error) from error
