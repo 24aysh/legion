@@ -10,7 +10,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "8.0.0"
+    assert version("legion-sdk") == "8.1.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -78,19 +78,15 @@ def main() -> None:
         "OptimizationExecutionError",
         "OptimizationProtocolError",
         "OptimizationLimitError",
-        "Workflow",
-        "WorkflowNode",
-        "WorkflowEdge",
-        "WorkflowNodeResult",
-        "WorkflowResult",
-        "WorkflowPartialResult",
-        "WorkflowError",
-        "WorkflowConfigurationError",
-        "WorkflowExecutionError",
-        "WorkflowConditionError",
-        "WorkflowNoPathError",
-        "Runner",
-        "RunResult",
+        "StateGraph",
+        "CompiledStateGraph",
+        "START",
+        "END",
+        "StateGraphError",
+        "StateGraphConfigurationError",
+        "StateGraphInputError",
+        "StateGraphExecutionError",
+        "StateGraphConflictError",
         "Memory",
         "MemoryRecord",
         "MemoryHit",
@@ -236,10 +232,16 @@ def main() -> None:
         tasks=[legion.Task(description="Answer", expected_output="Text", agent=agent)]
     )
     assert workflow.run("hi").output == "hello"
-    graph = legion.Workflow(
-        nodes=[legion.WorkflowNode(name="answer", runner=agent)], edges=[], output="answer"
-    )
-    assert graph.run("hi").output == "hello"
+    from typing import TypedDict
+
+    class GraphState(TypedDict):
+        value: int
+
+    builder = legion.StateGraph(GraphState)
+    builder.add_node("answer", lambda state: {"value": state["value"] + 1})
+    builder.add_edge(legion.START, "answer").add_edge("answer", legion.END)
+    graph = builder.compile()
+    assert graph.invoke({"value": 1}) == {"value": 2}
     assert graph.graph().endswith("n0 --> legion_end")
     parallel = legion.ParallelLegion(
         tasks=[
@@ -342,7 +344,7 @@ def main() -> None:
         workers={"worker": agent},
     )
     assert hierarchy.run("hi").output == "hello"
-    print("Installed wheel: exports, agents, orchestration, memory, routing and workflow passed")
+    print("Installed wheel: exports, agents, orchestration, memory, routing and state graph passed")
 
 
 if __name__ == "__main__":

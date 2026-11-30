@@ -1,6 +1,6 @@
 # Legion
 
-Legion v8.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, routing, delegation, and sequential, hierarchical, parallel, evaluator–optimizer, or graph-based workflows. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v8.1 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, routing, delegation, and sequential, hierarchical, parallel, evaluator–optimizer, or state-graph workflows. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -181,41 +181,40 @@ print(result.agent_result.delegations)
 
 The parent model supplies each worker's role, goal, and self-contained instruction. Workers share its `LLM` client but receive no parent conversation, tools, context policy, or memory policy, and cannot delegate. `max_workers` limits worker starts per parent run; the parent's existing iteration and tool-call limits still apply. Worker failure stops the parent with `DelegationError` and a partial result. `AgentResult.usage` remains the parent's generation usage, `worker_usage` reports completed workers, and `total_usage` adds them. A routed result adds router usage to the chosen agent's `total_usage`. Routing and delegation may make additional billable calls. Run `uv run python examples/routing_delegation.py` for a fully offline demonstration. For separate manual live examples that print the routed request and spawned workers, set `.env` and run `uv run --env-file .env python examples/routing_live.py` or `uv run --env-file .env python examples/delegation_live.py`.
 
-## Graph workflows
+## State graph workflows
 
-`Workflow` connects existing agents and orchestration objects in a fixed directed acyclic graph. Root nodes receive the original request. A downstream node receives the original request plus the text outputs of its active direct predecessors. Conditional edges inspect a completed node's `WorkflowNodeResult`; branches with no active input are skipped. All incoming decisions resolve before a join runs. At most `max_concurrency` nodes run at once (default 4). `run` uses threads; `arun` uses native async calls. Each workflow run has independent state.
+`StateGraph` connects ordinary Python functions in a directed acyclic graph. A node receives a copy of typed state and returns a partial update. Fixed edges fan out; a conditional route selects one branch. A join runs once after all branch decisions resolve. `compile()` validates the graph; `invoke` and `ainvoke` return the final state as a dictionary. Independent ready nodes run in bounded super-steps. Two nodes writing the same key in one step raise `StateGraphConflictError`; writes in later steps may replace an earlier value.
 
 ```python
-from legion import Agent, LLM, Workflow, WorkflowEdge, WorkflowNode
+from typing import TypedDict
+from legion import END, START, StateGraph
 
-llm = LLM("gpt-6-luna")
-classifier = Agent(llm=llm, role="Classifier", goal="Reply billing or technical")
-billing = Agent(llm=llm, role="Billing", goal="Handle billing requests")
-technical = Agent(llm=llm, role="Technical", goal="Handle technical requests")
-merger = Agent(llm=llm, role="Merger", goal="Write the final answer")
-workflow = Workflow(
-    nodes=[
-        WorkflowNode(name="classify", runner=classifier),
-        WorkflowNode(name="billing", runner=billing),
-        WorkflowNode(name="technical", runner=technical),
-        WorkflowNode(name="answer", runner=merger),
-    ],
-    edges=[
-        WorkflowEdge(source="classify", target="billing",
-                     condition=lambda result: result.output == "billing", label="billing"),
-        WorkflowEdge(source="classify", target="technical",
-                     condition=lambda result: result.output == "technical", label="technical"),
-        WorkflowEdge(source="billing", target="answer"),
-        WorkflowEdge(source="technical", target="answer"),
-    ],
-    output="answer",
-)
-workflow.graph()  # prints Mermaid flowchart source and returns the same text
-result = workflow.run("Please check my invoice")
-print(result.output)
+class State(TypedDict):
+    number: int
+    result: str
+
+builder = StateGraph(State)
+builder.add_node("classify", lambda state: {})
+builder.add_node("even", lambda state: {"result": "Even"})
+builder.add_node("odd", lambda state: {"result": "Odd"})
+builder.add_node("answer", lambda state: {
+    "result": f"{state['number']} is {state['result']}"
+})
+builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", lambda state: "even" if state["number"] % 2 == 0 else "odd", {
+    "even": "even", "odd": "odd"
+})
+builder.add_edge("even", "answer")
+builder.add_edge("odd", "answer")
+builder.add_edge("answer", END)
+graph = builder.compile()
+graph.graph()  # prints and returns Mermaid source
+print(graph.invoke({"number": 10}))  # {'number': 10, 'result': '10 is Even'}
 ```
 
-Conditions are ordinary synchronous Python predicates. When several incoming branches are active, the target sees all their text in edge declaration order. `WorkflowResult.node_results` includes completed and skipped nodes in node declaration order; `execution_order` records starts. Its `usage` sums reported generation usage across completed nodes. If a node fails, `WorkflowExecutionError.partial_result` keeps known successes and `__cause__` is the original failure. If all paths to `output` are skipped, `WorkflowNoPathError` is raised. `graph()` prints Mermaid source, not an image, and does not run the workflow. Run `uv run python examples/workflow.py` for a fully offline graph, branch, join, and result demonstration. For a live classify → even/odd handler → answer workflow that prints each node's input and output, run `uv run --env-file .env python examples/workflow_live.py 17`. Its parity classifier uses local Python logic; the selected handler and final answer make billable model requests. CI does not run the live example.
+The graph requires no model or API key. To use an agent, call `Agent.run` or `Agent.arun` explicitly inside a node and return the fields you want to retain in state. Run `uv run python examples/state_graph.py` for the offline parity example. `examples/state_graph_live.py` classifies a review and diagnoses negative reviews using the Responses API `text.format` JSON Schema parameter through `LLM.complete`. For the customer response, it instructs the model to call one of two hardcoded `@tool` functions and uses the selected tool's output. This short demo assumes the model follows the instruction. Run it manually with `uv run --env-file .env python examples/state_graph_live.py` for both sample paths, or append a review in quotes. CI does not run the live example.
+
+**v8.0 migration:** `StateGraph` replaces `Workflow`, `WorkflowNode`, `WorkflowEdge`, the workflow result types, and their graph-only errors. Those names are removed. Convert each former runner node to a function that reads state, explicitly calls the runner if needed, and returns a mapping of updates. Convert predicates to one route function with labeled paths. `invoke` returns final state rather than a `WorkflowResult`. Existing `Legion`, `ParallelLegion`, and `HierarchicalLegion` orchestration APIs are unchanged.
 
 ## Sequential multi-agent tasks
 

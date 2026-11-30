@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from .optimizer import OptimizationPartialResult
     from .orchestration import LegionResult
     from .parallel import ParallelPartialResult
-    from .workflow import WorkflowPartialResult
 
 
 class LegionError(Exception):
@@ -188,42 +187,56 @@ class OrchestrationInputError(OrchestrationError, ValueError):
     """Invalid orchestration input."""
 
 
-class WorkflowError(OrchestrationError):
-    """A workflow graph could not complete."""
+class StateGraphError(OrchestrationError):
+    """A state graph could not complete."""
 
 
-class WorkflowConfigurationError(WorkflowError):
-    """Invalid workflow configuration."""
+class StateGraphConfigurationError(StateGraphError):
+    """Invalid state graph definition."""
 
 
-class WorkflowExecutionError(WorkflowError):
-    """One or more workflow nodes failed."""
+class StateGraphInputError(StateGraphError, ValueError):
+    """Invalid initial graph state."""
+
+
+class StateGraphExecutionError(StateGraphError):
+    """A node, update, route, or output failed."""
+
+    phase: Literal["node", "update", "route", "output", "no_path"]
+    node_name: str | None
+    partial_state: dict[str, object]
+    completed_nodes: tuple[str, ...]
 
     def __init__(
-        self, node_name: str, failures: dict[str, Exception], partial_result: WorkflowPartialResult
+        self,
+        phase: Literal["node", "update", "route", "output", "no_path"],
+        node_name: str | None,
+        partial_state: dict[str, object],
+        completed_nodes: tuple[str, ...],
     ) -> None:
-        super().__init__("Workflow node failed.")
+        super().__init__(f"State graph {phase} failed.")
+        self.phase = phase
         self.node_name = node_name
-        self.failures = failures
-        self.partial_result = partial_result
+        self.partial_state = partial_state
+        self.completed_nodes = completed_nodes
 
 
-class WorkflowConditionError(WorkflowError):
-    """A workflow edge predicate failed or returned a non-bool."""
+class StateGraphConflictError(StateGraphExecutionError):
+    """Multiple nodes wrote the same state key in one super-step."""
 
-    def __init__(self, source: str, target: str, partial_result: WorkflowPartialResult) -> None:
-        super().__init__("Workflow condition failed.")
-        self.source = source
-        self.target = target
-        self.partial_result = partial_result
+    key: str
+    writers: tuple[str, ...]
 
-
-class WorkflowNoPathError(WorkflowError):
-    """No active path reached the output node."""
-
-    def __init__(self, partial_result: WorkflowPartialResult) -> None:
-        super().__init__("Workflow output was skipped.")
-        self.partial_result = partial_result
+    def __init__(
+        self,
+        key: str,
+        writers: tuple[str, ...],
+        partial_state: dict[str, object],
+        completed_nodes: tuple[str, ...],
+    ) -> None:
+        super().__init__("update", None, partial_state, completed_nodes)
+        self.key = key
+        self.writers = writers
 
 
 class RoutingConfigurationError(OrchestrationError):
