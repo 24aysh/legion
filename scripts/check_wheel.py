@@ -10,7 +10,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "7.0.0"
+    assert version("legion-sdk") == "8.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -78,6 +78,19 @@ def main() -> None:
         "OptimizationExecutionError",
         "OptimizationProtocolError",
         "OptimizationLimitError",
+        "Workflow",
+        "WorkflowNode",
+        "WorkflowEdge",
+        "WorkflowNodeResult",
+        "WorkflowResult",
+        "WorkflowPartialResult",
+        "WorkflowError",
+        "WorkflowConfigurationError",
+        "WorkflowExecutionError",
+        "WorkflowConditionError",
+        "WorkflowNoPathError",
+        "Runner",
+        "RunResult",
         "Memory",
         "MemoryRecord",
         "MemoryHit",
@@ -223,6 +236,11 @@ def main() -> None:
         tasks=[legion.Task(description="Answer", expected_output="Text", agent=agent)]
     )
     assert workflow.run("hi").output == "hello"
+    graph = legion.Workflow(
+        nodes=[legion.WorkflowNode(name="answer", runner=agent)], edges=[], output="answer"
+    )
+    assert graph.run("hi").output == "hello"
+    assert graph.graph().endswith("n0 --> legion_end")
     parallel = legion.ParallelLegion(
         tasks=[
             legion.Task(description="First", expected_output="Text", agent=agent),
@@ -324,7 +342,7 @@ def main() -> None:
         workers={"worker": agent},
     )
     assert hierarchy.run("hi").output == "hello"
-    print("Installed wheel: exports, agents, orchestration, memory and routing passed")
+    print("Installed wheel: exports, agents, orchestration, memory, routing and workflow passed")
 
 
 if __name__ == "__main__":
