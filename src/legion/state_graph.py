@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import inspect
 import logging
 import operator
@@ -33,7 +34,10 @@ from pydantic import ConfigDict, TypeAdapter
 from typing_extensions import NotRequired, Required
 from typing_extensions import TypedDict as ExtensionsTypedDict
 
+from .checkpoint import SQLiteCheckpointer, _json, _Stored
 from .exceptions import (
+    CheckpointError,
+    CheckpointVersionError,
     StateGraphConfigurationError,
     StateGraphConflictError,
     StateGraphExecutionError,
@@ -41,6 +45,7 @@ from .exceptions import (
 )
 
 StateT = TypeVar("StateT", bound=Mapping[str, Any])
+DbT = TypeVar("DbT")
 Node = Callable[[StateT], Mapping[str, Any]]
 AsyncNode = Callable[[StateT], Awaitable[Mapping[str, Any]]]
 Route = Callable[[StateT], str]
@@ -177,7 +182,17 @@ class StateGraph(Generic[StateT]):
         self._edges.extend(_Edge(source, target, label) for label, target in copied.items())
         return self
 
-    def compile(self) -> CompiledStateGraph[StateT]:
+    def compile(
+        self, *, checkpointer: SQLiteCheckpointer | None = None, version: str | None = None
+    ) -> CompiledStateGraph[StateT]:
+        if (checkpointer is None) != (version is None):
+            raise StateGraphConfigurationError("Checkpointing requires a version and store.")
+        if checkpointer is not None and (
+            not isinstance(checkpointer, SQLiteCheckpointer)
+            or not isinstance(version, str)
+            or not version.strip()
+        ):
+            raise StateGraphConfigurationError("Invalid checkpoint configuration.")
         names = tuple(self._nodes)
         by_name = set(names)
         incoming: dict[str, list[_Edge]] = {name: [] for name in names}
@@ -250,6 +265,8 @@ class StateGraph(Generic[StateT]):
             dict(self._nodes),
             tuple(self._edges),
             {name: (fn, dict(paths)) for name, (fn, paths) in self._routes.items()},
+            checkpointer,
+            version,
         )
 
 
@@ -294,6 +311,66 @@ class _Run(Generic[StateT]):
             else:
                 _LOGGER.debug("State graph node skipped name=%s", target)
                 queue.extend((out, False) for out in self.graph._outgoing[target])
+
+    def cursor(self) -> dict[str, Any]:
+        return {
+            "completed": list(self.completed_names()),
+            "pending": dict(self.pending),
+            "active": dict(self.active),
+            "ready": [name for name in self.graph._nodes if name in self.ready],
+            "end_active": self.end_active,
+        }
+
+    @classmethod
+    def restore(cls, graph: CompiledStateGraph[StateT], stored: _Stored) -> _Run[StateT]:
+        cursor = stored.cursor
+        names = set(graph._nodes)
+        keys = names | {END}
+        try:
+            completed = set(cursor["completed"])
+            ready = set(cursor["ready"])
+            pending = cursor["pending"]
+            active = cursor["active"]
+            valid = (
+                isinstance(cursor["completed"], list)
+                and isinstance(cursor["ready"], list)
+                and len(completed) == len(cursor["completed"])
+                and len(ready) == len(cursor["ready"])
+                and completed <= names
+                and ready <= names
+                and not (completed & ready)
+                and isinstance(pending, dict)
+                and isinstance(active, dict)
+                and pending.keys() == keys
+                and active.keys() == keys
+                and all(
+                    type(pending[key]) is int
+                    and 0 <= pending[key] <= len(graph._incoming[key])
+                    and type(active[key]) is int
+                    and 0 <= active[key] <= len(graph._incoming[key])
+                    for key in keys
+                )
+                and type(cursor["end_active"]) is bool
+                and (
+                    (stored.checkpoint.status == "completed" and not ready and cursor["end_active"])
+                    or (stored.checkpoint.status != "completed" and bool(ready))
+                )
+            )
+            if not valid:
+                raise ValueError("Invalid cursor.")
+            state = graph._validate(stored.checkpoint.state, initial=True)
+            _json(state, stored.checkpoint.execution_id)
+        except (KeyError, TypeError, ValueError, StateGraphInputError) as error:
+            raise CheckpointError(stored.checkpoint.execution_id, "cursor") from error
+        run = cls.__new__(cls)
+        run.graph = graph
+        run.state = state
+        run.completed = completed
+        run.pending = pending
+        run.active = active
+        run.ready = ready
+        run.end_active = cursor["end_active"]
+        return run
 
     def commit(self, updates: Mapping[str, Mapping[str, Any]]) -> None:
         owners: dict[str, list[str]] = {}
@@ -347,6 +424,8 @@ class CompiledStateGraph(Generic[StateT]):
         nodes: dict[str, Node[StateT] | AsyncNode[StateT]],
         edges: tuple[_Edge, ...],
         routes: dict[str, tuple[Route[StateT], dict[str, str]]],
+        checkpointer: SQLiteCheckpointer | None,
+        version: str | None,
     ) -> None:
         self._schema = schema
         self._adapters = adapters
@@ -355,6 +434,19 @@ class CompiledStateGraph(Generic[StateT]):
         self._nodes = nodes
         self._edges = edges
         self._routes = routes
+        self._checkpointer = checkpointer
+        self._version = version
+        shape = (
+            schema.__module__,
+            schema.__qualname__,
+            sorted(
+                (key, repr(value))
+                for key, value in get_type_hints(schema, include_extras=True).items()
+            ),
+            tuple(nodes),
+            tuple((edge.source, edge.target, edge.label) for edge in edges),
+        )
+        self._fingerprint = hashlib.sha256(repr(shape).encode()).hexdigest()
         self._incoming: dict[str, list[_Edge]] = {name: [] for name in (*nodes, END)}
         self._outgoing: dict[str, list[_Edge]] = {name: [] for name in (*nodes, START)}
         for edge in edges:
@@ -396,11 +488,79 @@ class CompiledStateGraph(Generic[StateT]):
         except Exception as exc:
             raise run.error("update", node) from exc
 
-    def invoke(self, input: Mapping[str, Any]) -> StateT:
+    def _initial(
+        self, input: Mapping[str, Any], execution_id: str | None
+    ) -> tuple[_Run[StateT], int | None, int]:
+        run = self._begin(input)
+        if self._checkpointer is None:
+            if execution_id is not None:
+                raise StateGraphConfigurationError("Graph has no checkpointer.")
+            return run, None, 0
+        if execution_id is None:
+            raise StateGraphConfigurationError("Execution ID is required.")
+        assert self._version is not None
+        epoch = self._checkpointer._create(
+            execution_id, self._version, self._fingerprint, run.snapshot(), run.cursor()
+        )
+        return run, epoch, 0
+
+    def _restored(
+        self, execution_id: str
+    ) -> tuple[_Run[StateT] | None, int | None, int, StateT | None]:
+        if self._checkpointer is None:
+            raise StateGraphConfigurationError("Graph has no checkpointer.")
+        stored = self._checkpointer._load(execution_id)
+        if (
+            stored.checkpoint.graph_version != self._version
+            or stored.fingerprint != self._fingerprint
+        ):
+            raise CheckpointVersionError(execution_id, "version", stored.checkpoint)
+        run = _Run.restore(self, stored)
+        if stored.checkpoint.status == "completed":
+            return None, None, stored.checkpoint.sequence, run.finish()
+        claimed = self._checkpointer._claim(execution_id)
+        return run, claimed.epoch, stored.checkpoint.sequence, None
+
+    def _persist(
+        self, run: _Run[StateT], execution_id: str | None, epoch: int | None, sequence: int
+    ) -> None:
+        if self._checkpointer is not None:
+            assert execution_id is not None and epoch is not None
+            self._checkpointer._save(
+                execution_id,
+                epoch,
+                sequence,
+                run.snapshot(),
+                run.cursor(),
+                completed=not run.ready,
+            )
+
+    def invoke(self, input: Mapping[str, Any], *, execution_id: str | None = None) -> StateT:
         if any(_sync_callable(fn) for fn in self._nodes.values()):
             raise StateGraphConfigurationError("Graph has async nodes; use ainvoke().")
-        run = self._begin(input)
-        step = 0
+        run, epoch, step = self._initial(input, execution_id)
+        try:
+            return self._invoke_run(run, execution_id, epoch, step)
+        finally:
+            if self._checkpointer is not None and epoch is not None and execution_id is not None:
+                self._checkpointer._release(execution_id, epoch)
+
+    def resume(self, execution_id: str) -> StateT:
+        if any(_sync_callable(fn) for fn in self._nodes.values()):
+            raise StateGraphConfigurationError("Graph has async nodes; use aresume().")
+        run, epoch, step, completed = self._restored(execution_id)
+        if completed is not None:
+            return completed
+        assert run is not None
+        try:
+            return self._invoke_run(run, execution_id, epoch, step)
+        finally:
+            assert self._checkpointer is not None and epoch is not None
+            self._checkpointer._release(execution_id, epoch)
+
+    def _invoke_run(
+        self, run: _Run[StateT], execution_id: str | None, epoch: int | None, step: int
+    ) -> StateT:
         with ThreadPoolExecutor(max_workers=self._cap) as executor:
             while run.ready:
                 step += 1
@@ -467,6 +627,9 @@ class CompiledStateGraph(Generic[StateT]):
                     raise failure
                 run.commit(updates)
                 run.advance(names)
+                if not run.ready:
+                    run.finish()
+                self._persist(run, execution_id, epoch, step)
         return run.finish()
 
     async def _call_node(
@@ -476,9 +639,71 @@ class CompiledStateGraph(Generic[StateT]):
             return await cast(AsyncNode[StateT], fn)(snapshot)
         return await asyncio.to_thread(cast(Node[StateT], fn), snapshot)
 
-    async def ainvoke(self, input: Mapping[str, Any]) -> StateT:
-        run = self._begin(input)
-        step = 0
+    async def ainvoke(self, input: Mapping[str, Any], *, execution_id: str | None = None) -> StateT:
+        if self._checkpointer is None:
+            run, epoch, step = self._initial(input, execution_id)
+        else:
+            opening = asyncio.create_task(asyncio.to_thread(self._initial, input, execution_id))
+            try:
+                run, epoch, step = await self._await_db_task(opening)
+            except asyncio.CancelledError:
+                try:
+                    _, epoch, _ = await self._await_db_task(opening)
+                except Exception:
+                    pass
+                else:
+                    if epoch is not None and execution_id is not None:
+                        await self._db_async(self._checkpointer._release, execution_id, epoch)
+                raise
+        try:
+            return await self._ainvoke_run(run, execution_id, epoch, step)
+        finally:
+            if self._checkpointer is not None and epoch is not None and execution_id is not None:
+                await self._db_async(self._checkpointer._release, execution_id, epoch)
+
+    async def aresume(self, execution_id: str) -> StateT:
+        opening = asyncio.create_task(asyncio.to_thread(self._restored, execution_id))
+        try:
+            run, epoch, step, completed = await self._await_db_task(opening)
+        except asyncio.CancelledError:
+            try:
+                _, epoch, _, _ = await self._await_db_task(opening)
+            except Exception:
+                pass
+            else:
+                if self._checkpointer is not None and epoch is not None:
+                    await self._db_async(self._checkpointer._release, execution_id, epoch)
+            raise
+        if completed is not None:
+            return completed
+        assert run is not None
+        try:
+            return await self._ainvoke_run(run, execution_id, epoch, step)
+        finally:
+            assert self._checkpointer is not None and epoch is not None
+            await self._db_async(self._checkpointer._release, execution_id, epoch)
+
+    @staticmethod
+    async def _await_db_task(task: asyncio.Task[DbT]) -> DbT:
+        while not task.done():
+            await asyncio.sleep(0.01)
+        return task.result()
+
+    @staticmethod
+    async def _db_async(fn: Callable[..., Any], *args: Any) -> Any:
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        try:
+            return await CompiledStateGraph._await_db_task(task)
+        except asyncio.CancelledError:
+            try:
+                await CompiledStateGraph._await_db_task(task)
+            except Exception:
+                pass
+            raise
+
+    async def _ainvoke_run(
+        self, run: _Run[StateT], execution_id: str | None, epoch: int | None, step: int
+    ) -> StateT:
         owned: dict[asyncio.Task[Any], str] = {}
         try:
             while run.ready:
@@ -500,9 +725,8 @@ class CompiledStateGraph(Generic[StateT]):
                             break
                         fn = self._nodes[name]
                         started[name] = time.monotonic()
-                        owned[asyncio.create_task(self._call_node(fn, cast(StateT, snapshot)))] = (
-                            name
-                        )
+                        task = asyncio.create_task(self._call_node(fn, cast(StateT, snapshot)))
+                        owned[task] = name
                         _LOGGER.debug(
                             "State graph node admitted name=%s step=%d active=%d",
                             name,
@@ -553,6 +777,10 @@ class CompiledStateGraph(Generic[StateT]):
                     raise failure
                 run.commit(updates)
                 run.advance(names)
+                if not run.ready:
+                    run.finish()
+                if self._checkpointer is not None:
+                    await self._db_async(self._persist, run, execution_id, epoch, step)
             return run.finish()
         finally:
             if owned:

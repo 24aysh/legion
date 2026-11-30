@@ -10,7 +10,7 @@ import legion
 
 
 def main() -> None:
-    assert version("legion-sdk") == "8.1.0"
+    assert version("legion-sdk") == "9.0.0"
     for name in (
         "Agent",
         "AgentResult",
@@ -111,6 +111,13 @@ def main() -> None:
         "DelegationRecord",
         "DelegationError",
         "DelegationLimitError",
+        "RetryPolicy",
+        "RetryConfigurationError",
+        "SQLiteCheckpointer",
+        "Checkpoint",
+        "CheckpointError",
+        "CheckpointBusyError",
+        "CheckpointVersionError",
     ):
         assert getattr(legion, name) is not None
     assert files("legion").joinpath("py.typed").is_file()

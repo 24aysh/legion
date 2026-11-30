@@ -19,6 +19,8 @@ build/
 .aws/
 .codex/
 /.legion-memory-live.db*
+/.legion-checkpoint-live.db*
+/.legion-sqlite-checkpoint-live.db*
 
 # Editors / OS
 .idea/

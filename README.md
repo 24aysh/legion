@@ -1,6 +1,6 @@
 # Legion
 
-Legion v8.1 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, routing, delegation, and sequential, hierarchical, parallel, evaluator–optimizer, or state-graph workflows. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
+Legion v9.0 is a typed Python SDK for the OpenAI **Responses API**, bounded tool-using agents, caller-owned conversation context, persistent memory, routing, delegation, and sequential, hierarchical, parallel, evaluator–optimizer, or state-graph workflows. Python 3.10+; direct runtime dependencies are OpenAI and Pydantic v2. Import `legion`; the local distribution is `legion-sdk`. It has not been published to PyPI.
 
 ## Install and run
 
@@ -212,7 +212,7 @@ graph.graph()  # prints and returns Mermaid source
 print(graph.invoke({"number": 10}))  # {'number': 10, 'result': '10 is Even'}
 ```
 
-The graph requires no model or API key. To use an agent, call `Agent.run` or `Agent.arun` explicitly inside a node and return the fields you want to retain in state. Run `uv run python examples/state_graph.py` for the offline parity example. `examples/state_graph_live.py` classifies a review and diagnoses negative reviews using the Responses API `text.format` JSON Schema parameter through `LLM.complete`. For the customer response, it instructs the model to call one of two hardcoded `@tool` functions and uses the selected tool's output. This short demo assumes the model follows the instruction. Run it manually with `uv run --env-file .env python examples/state_graph_live.py` for both sample paths, or append a review in quotes. CI does not run the live example.
+The graph requires no model or API key. To use an agent, call `Agent.run` or `Agent.arun` explicitly inside a node and return the fields you want to retain in state. Run `uv run python examples/state_graph.py` for the offline parity example. `examples/state_graph_live.py` classifies a review and diagnoses negative reviews using the Responses API `text.format` JSON Schema parameter through `LLM.complete`. For the customer response, it instructs the model to call one of two hardcoded `@tool` functions and uses the selected tool's output. This short demo assumes the model follows the instruction. Run it manually with `uv run --env-file .env python examples/state_graph_live.py` for both sample paths, or append a review in quotes. CI does not run the live example. For two calls to the same tool-using agent that update one shared graph state, run `uv run --env-file .env python examples/state_graph_calculator_live.py`.
 
 **v8.0 migration:** `StateGraph` replaces `Workflow`, `WorkflowNode`, `WorkflowEdge`, the workflow result types, and their graph-only errors. Those names are removed. Convert each former runner node to a function that reads state, explicitly calls the runner if needed, and returns a mapping of updates. Convert predicates to one route function with labeled paths. `invoke` returns final state rather than a `WorkflowResult`. Existing `Legion`, `ParallelLegion`, and `HierarchicalLegion` orchestration APIs are unchanged.
 
@@ -365,6 +365,16 @@ ToolDefinitionError
 Other provider API failures, including 5xx, raise `LLMError`. SDK exceptions are preserved as `__cause__`. Invalid `Message(...)` construction raises Pydantic `ValidationError`; invalid messages passed to completion raise `InvalidMessageError`.
 
 Logger `legion` emits DEBUG records for successful calls with model, message count, latency seconds, and usage only. Legion installs no handlers or levels. Its repr, log records and generated error messages exclude credentials, message bodies and raw provider errors. The exact original exception cause and `raw` remain opaque escape hatches: third-party data, caller logging, and tracebacks with locals are outside this guarantee. Do not log those objects as sanitized data.
+
+## Reliability (v9.0)
+
+Reliability features are opt-in. Without them, Legion continues to make one SDK call per request, emits only its existing metadata logs, and runs `StateGraph` in memory.
+
+Use `LLM("gpt-5.4-mini", retry=RetryPolicy(max_attempts=3))` to retry **one Responses request** after connection or timeout failures, temporary 429s, HTTP 408/409, or 5xx. Each policy has exponential backoff, jitter, a cap, and an elapsed-time budget. A valid `Retry-After` sets the minimum wait. Authentication, request errors, context overflow, and `insufficient_quota` are not retried. The OpenAI SDK client created by Legion has `max_retries=0`; injected clients may retry internally, so their wire-request count can exceed Legion's attempt count. Timeouts can duplicate a remote provider request or billing, but Legion never retries local tools or graph nodes through this policy.
+
+Pass `checkpointer=SQLiteCheckpointer("runs.db"), version="my-graph-v1"` to `StateGraph.compile`, then call `graph.invoke(input, execution_id="run-id")`. The database holds the initial state and each complete superstep's state plus scheduler position. After a normal node failure, `graph.resume("run-id")` continues from the last durable boundary. A record left running after a process crash requires explicit `store.recover("run-id", force=True)` before resuming. A completed ID returns its saved final state without re-running nodes. The database stores state **unencrypted**; choose its path, permissions, backup policy, and retention appropriately. Delete an inactive record with `store.delete("run-id")`.
+
+Recovery has **at-least-once** node effects: a node interrupted before its step checkpoint may run again. Use idempotency keys or reconciliation when nodes write to external systems. Checkpoints cover `StateGraph` only, and they do not retry nodes. Run `uv run python examples/reliability.py` for an offline failure/resume example. For a live two-agent graph that stops after research and resumes in a second process, run `uv run --env-file .env python examples/checkpoint_live.py start`, then `uv run --env-file .env python examples/checkpoint_live.py resume`. Both commands use the same SQLite file and execution ID. Guardrails are deferred to a later version.
 
 ## Development and verification
 

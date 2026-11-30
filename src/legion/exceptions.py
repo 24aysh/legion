@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .agent import AgentResult
+    from .checkpoint import Checkpoint
     from .hierarchy import HierarchicalResult
     from .llm.models import LLMResponse
     from .memory import MemoryWrite
@@ -20,6 +21,10 @@ class LegionError(Exception):
 
 class ConfigurationError(LegionError):
     """Invalid local configuration."""
+
+
+class RetryConfigurationError(ConfigurationError):
+    """Invalid LLM retry policy."""
 
 
 class InvalidMessageError(LegionError, ValueError):
@@ -189,6 +194,25 @@ class OrchestrationInputError(OrchestrationError, ValueError):
 
 class StateGraphError(OrchestrationError):
     """A state graph could not complete."""
+
+
+class CheckpointError(StateGraphError):
+    """A durable graph checkpoint could not be read or written."""
+
+    def __init__(
+        self, execution_id: str, category: str, checkpoint: Checkpoint | None = None
+    ) -> None:
+        super().__init__(f"Checkpoint {category} failed.")
+        self.execution_id = execution_id
+        self.checkpoint = checkpoint
+
+
+class CheckpointBusyError(CheckpointError):
+    """Another owner is executing this checkpoint."""
+
+
+class CheckpointVersionError(CheckpointError):
+    """Checkpoint and compiled graph versions differ."""
 
 
 class StateGraphConfigurationError(StateGraphError):

@@ -10,6 +10,7 @@ from typing import Any, cast
 import openai
 
 from legion.exceptions import ConfigurationError, LLMError
+from legion.reliability import RetryPolicy, request_async, request_sync
 from legion.tools import Tool
 
 from ._openai import (
@@ -17,7 +18,6 @@ from ._openai import (
     check_keywords,
     encode_messages,
     normalize,
-    translate_error,
     validate_options,
 )
 from .models import LLMResponse, Message
@@ -40,8 +40,13 @@ class LLM:
         timeout: float | None = None,
         client: Any | None = None,
         async_client: Any | None = None,
+        retry: RetryPolicy | None = None,
         **extra_params: Any,
     ) -> None:
+        if retry is not None and not isinstance(retry, RetryPolicy):
+            from legion.exceptions import RetryConfigurationError
+
+            raise RetryConfigurationError("Invalid retry policy.")
         options = dict(
             model=model,
             temperature=temperature,
@@ -62,6 +67,7 @@ class LLM:
         self._base_url = base_url
         self._client = client
         self._async_client = async_client
+        self._retry = retry
 
     def __repr__(self) -> str:
         return "LLM()"
@@ -69,6 +75,10 @@ class LLM:
     @property
     def model(self) -> str:
         return str(self._options["model"])
+
+    @property
+    def retry(self) -> RetryPolicy | None:
+        return self._retry
 
     def _safe_model(self) -> str:
         return self.model.replace(self._api_key, "[REDACTED]") if self._api_key else self.model
@@ -100,17 +110,19 @@ class LLM:
         request = self._request(messages, overrides)
         request.update(self._tool_request(tools))
         started = time.monotonic()
-        try:
-            if self._client is not None:
-                create = self._client.responses.create
+        if self._client is not None:
+            create = self._client.responses.create
+            check_keywords(create, request)
+            result = request_sync(
+                lambda payload: normalize(create(**payload)), request, self._retry, owned=False
+            )
+        else:
+            with openai.OpenAI(**self._client_options()) as client:
+                create = client.responses.create
                 check_keywords(create, request)
-                result = normalize(create(**request))
-            else:
-                with openai.OpenAI(**self._client_options()) as client:
-                    check_keywords(client.responses.create, request)
-                    result = normalize(client.responses.create(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                result = request_sync(
+                    lambda payload: normalize(create(**payload)), request, self._retry, owned=True
+                )
         self._log(result, len(messages), started)
         return result
 
@@ -124,19 +136,31 @@ class LLM:
         request = self._request(messages, overrides)
         request.update(self._tool_request(tools))
         started = time.monotonic()
-        try:
-            if self._async_client is not None:
-                create = self._async_client.responses.create
+        if self._async_client is not None:
+            create = self._async_client.responses.create
+            check_keywords(create, request)
+            result = await request_async(
+                lambda payload: self._anormalize(create, payload),
+                request,
+                self._retry,
+                owned=False,
+            )
+        else:
+            async with openai.AsyncOpenAI(**self._client_options()) as client:
+                create = client.responses.create
                 check_keywords(create, request)
-                result = normalize(await create(**request))
-            else:
-                async with openai.AsyncOpenAI(**self._client_options()) as client:
-                    check_keywords(client.responses.create, request)
-                    result = normalize(await client.responses.create(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                result = await request_async(
+                    lambda payload: self._anormalize(create, payload),
+                    request,
+                    self._retry,
+                    owned=True,
+                )
         self._log(result, len(messages), started)
         return result
+
+    @staticmethod
+    async def _anormalize(create: Any, payload: dict[str, Any]) -> LLMResponse:
+        return normalize(await create(**payload))
 
     def _tool_request(self, tools: Sequence[Tool] | None) -> dict[str, Any]:
         if tools is None:
@@ -217,18 +241,20 @@ class LLM:
     ) -> int:
         request = self._count_request(messages, tools)
         started = time.monotonic()
-        try:
-            if self._client is not None:
-                count = self._client.responses.input_tokens.count
+        if self._client is not None:
+            count = self._client.responses.input_tokens.count
+            check_keywords(count, request)
+            response = request_sync(
+                lambda payload: count(**payload), request, self._retry, owned=False
+            )
+        else:
+            with openai.OpenAI(**self._client_options()) as client:
+                count = client.responses.input_tokens.count
                 check_keywords(count, request)
-                result = self._checked_count(count(**request))
-            else:
-                with openai.OpenAI(**self._client_options()) as client:
-                    count = client.responses.input_tokens.count
-                    check_keywords(count, request)
-                    result = self._checked_count(count(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                response = request_sync(
+                    lambda payload: count(**payload), request, self._retry, owned=True
+                )
+        result = self._checked_count(response)
         logger.debug(
             "Input tokens counted",
             extra={
@@ -247,18 +273,20 @@ class LLM:
     ) -> int:
         request = self._count_request(messages, tools)
         started = time.monotonic()
-        try:
-            if self._async_client is not None:
-                count = self._async_client.responses.input_tokens.count
+        if self._async_client is not None:
+            count = self._async_client.responses.input_tokens.count
+            check_keywords(count, request)
+            response = await request_async(
+                lambda payload: count(**payload), request, self._retry, owned=False
+            )
+        else:
+            async with openai.AsyncOpenAI(**self._client_options()) as client:
+                count = client.responses.input_tokens.count
                 check_keywords(count, request)
-                result = self._checked_count(await count(**request))
-            else:
-                async with openai.AsyncOpenAI(**self._client_options()) as client:
-                    count = client.responses.input_tokens.count
-                    check_keywords(count, request)
-                    result = self._checked_count(await count(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                response = await request_async(
+                    lambda payload: count(**payload), request, self._retry, owned=True
+                )
+        result = self._checked_count(response)
         logger.debug(
             "Input tokens counted",
             extra={
@@ -271,28 +299,34 @@ class LLM:
 
     def _compact_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         request = {"model": self.model, "input": deepcopy(items)}
-        try:
-            if self._client is not None:
-                compact = self._client.responses.compact
-                check_keywords(compact, request)
-                return self._checked_compaction(compact(**request))
+        if self._client is not None:
+            compact = self._client.responses.compact
+            check_keywords(compact, request)
+            response = request_sync(
+                lambda payload: compact(**payload), request, self._retry, owned=False
+            )
+        else:
             with openai.OpenAI(**self._client_options()) as client:
                 compact = cast(Any, client.responses.compact)
                 check_keywords(compact, request)
-                return self._checked_compaction(compact(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                response = request_sync(
+                    lambda payload: compact(**payload), request, self._retry, owned=True
+                )
+        return self._checked_compaction(response)
 
     async def _acompact_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         request = {"model": self.model, "input": deepcopy(items)}
-        try:
-            if self._async_client is not None:
-                compact = self._async_client.responses.compact
-                check_keywords(compact, request)
-                return self._checked_compaction(await compact(**request))
+        if self._async_client is not None:
+            compact = self._async_client.responses.compact
+            check_keywords(compact, request)
+            response = await request_async(
+                lambda payload: compact(**payload), request, self._retry, owned=False
+            )
+        else:
             async with openai.AsyncOpenAI(**self._client_options()) as client:
                 compact = cast(Any, client.responses.compact)
                 check_keywords(compact, request)
-                return self._checked_compaction(await compact(**request))
-        except openai.APIError as error:
-            raise translate_error(error) from error
+                response = await request_async(
+                    lambda payload: compact(**payload), request, self._retry, owned=True
+                )
+        return self._checked_compaction(response)
