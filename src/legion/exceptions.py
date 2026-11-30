@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from .optimizer import OptimizationPartialResult
     from .orchestration import LegionResult
     from .parallel import ParallelPartialResult
+    from .workflow import WorkflowPartialResult
 
 
 class LegionError(Exception):
@@ -185,6 +186,44 @@ class OrchestrationConfigurationError(OrchestrationError):
 
 class OrchestrationInputError(OrchestrationError, ValueError):
     """Invalid orchestration input."""
+
+
+class WorkflowError(OrchestrationError):
+    """A workflow graph could not complete."""
+
+
+class WorkflowConfigurationError(WorkflowError):
+    """Invalid workflow configuration."""
+
+
+class WorkflowExecutionError(WorkflowError):
+    """One or more workflow nodes failed."""
+
+    def __init__(
+        self, node_name: str, failures: dict[str, Exception], partial_result: WorkflowPartialResult
+    ) -> None:
+        super().__init__("Workflow node failed.")
+        self.node_name = node_name
+        self.failures = failures
+        self.partial_result = partial_result
+
+
+class WorkflowConditionError(WorkflowError):
+    """A workflow edge predicate failed or returned a non-bool."""
+
+    def __init__(self, source: str, target: str, partial_result: WorkflowPartialResult) -> None:
+        super().__init__("Workflow condition failed.")
+        self.source = source
+        self.target = target
+        self.partial_result = partial_result
+
+
+class WorkflowNoPathError(WorkflowError):
+    """No active path reached the output node."""
+
+    def __init__(self, partial_result: WorkflowPartialResult) -> None:
+        super().__init__("Workflow output was skipped.")
+        self.partial_result = partial_result
 
 
 class RoutingConfigurationError(OrchestrationError):
