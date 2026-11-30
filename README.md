@@ -390,9 +390,9 @@ uv run ruff format --check src tests examples scripts
 uv run python -m build --installer uv
 ```
 
-Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24, B1–B19, and C1–C28 correspond to the [v1.0](specs/v1.0-llm-wrapper.md), [v2.0](specs/v2.0-single-agent.md), and [v3.0](specs/v3.0-autonomous-agent.md) specs, amended by the [Responses API migration](specs/responses-api-migration.md).
+Offline tests block external sockets, use fakes and actual SDK requests through `httpx.MockTransport`, and clear credentials. Unix sockets remain allowed for asyncio's local wakeups. Acceptance IDs A1–A24, B1–B19, and C1–C28 identify the v1.0–v3.0 test scenarios, including the Responses API migration.
 
-All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets. See the [v1.0 verification](specs/v1.0-verification.md), [v2.0 verification](specs/v2.0-verification.md), and [v3.0 verification](specs/v3.0-verification.md) for checks actually run.
+All automated tests are offline. There is no real-key test, live-test flag or live CI job. `.env.example` is only for running an SDK example yourself; `LEGION_MODEL` selects its model. CI requires no `.env` file, OpenAI key or repository secrets.
 
 ## GitHub Actions setup
 

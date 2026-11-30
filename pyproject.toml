@@ -18,7 +18,7 @@ packages = ["src/legion"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src", "/tests", "/examples", "/scripts", "/specs", "/README.md",
+    "/src", "/tests", "/examples", "/scripts", "/README.md",
     "/pyproject.toml", "/uv.lock", "/.env.example", "/.gitignore",
     "/.github/workflows/ci.yml",
 ]
