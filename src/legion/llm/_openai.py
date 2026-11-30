@@ -27,6 +27,7 @@ RESERVED = {
     "client",
     "async_client",
     "max_retries",
+    "retry",
     "messages",
     "input",
     "tools",

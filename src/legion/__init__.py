@@ -5,6 +5,8 @@ from .agent import AgentResult as AgentResult
 from .agent import DelegationRecord as DelegationRecord
 from .agent import Step as Step
 from .agent import ToolExecution as ToolExecution
+from .checkpoint import Checkpoint as Checkpoint
+from .checkpoint import SQLiteCheckpointer as SQLiteCheckpointer
 from .context import CompactionEvent as CompactionEvent
 from .context import CompactionResult as CompactionResult
 from .context import ContextPolicy as ContextPolicy
@@ -13,6 +15,9 @@ from .exceptions import AgentConfigurationError as AgentConfigurationError
 from .exceptions import AgentError as AgentError
 from .exceptions import AuthenticationError as AuthenticationError
 from .exceptions import BadRequestError as BadRequestError
+from .exceptions import CheckpointBusyError as CheckpointBusyError
+from .exceptions import CheckpointError as CheckpointError
+from .exceptions import CheckpointVersionError as CheckpointVersionError
 from .exceptions import ConfigurationError as ConfigurationError
 from .exceptions import ContextBudgetExceededError as ContextBudgetExceededError
 from .exceptions import ContextLengthExceededError as ContextLengthExceededError
@@ -45,6 +50,7 @@ from .exceptions import ParallelConfigurationError as ParallelConfigurationError
 from .exceptions import ParallelMergerError as ParallelMergerError
 from .exceptions import ParallelTaskError as ParallelTaskError
 from .exceptions import RateLimitError as RateLimitError
+from .exceptions import RetryConfigurationError as RetryConfigurationError
 from .exceptions import RoutedAgentError as RoutedAgentError
 from .exceptions import RoutingConfigurationError as RoutingConfigurationError
 from .exceptions import RoutingError as RoutingError
@@ -96,6 +102,7 @@ from .orchestration import TaskResult as TaskResult
 from .parallel import ParallelLegion as ParallelLegion
 from .parallel import ParallelPartialResult as ParallelPartialResult
 from .parallel import ParallelResult as ParallelResult
+from .reliability import RetryPolicy as RetryPolicy
 from .routing import Route as Route
 from .routing import Router as Router
 from .routing import RoutingResult as RoutingResult
